@@ -9,7 +9,7 @@ const tenantId = import.meta.env.VITE_ENTRA_TENANT_ID?.trim();
 const clientId = import.meta.env.VITE_ENTRA_CLIENT_ID?.trim();
 const workbookShareUrl = import.meta.env.VITE_SHAREPOINT_WORKBOOK_URL?.trim();
 const graphBaseUrl = 'https://graph.microsoft.com/v1.0';
-const graphScope = 'Files.ReadWrite';
+const graphScope = 'Files.ReadWrite.All';
 const redirectUri = typeof window === 'undefined'
   ? undefined
   : new URL(import.meta.env.BASE_URL, window.location.origin).toString();
