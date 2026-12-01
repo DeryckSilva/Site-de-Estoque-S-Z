@@ -477,14 +477,17 @@ export async function replaceWorkbookTableRow(
   );
 }
 
-export async function deleteWorkbookTableRow(
+export async function clearWorkbookTableRow(
   table: TableDefinition,
   rowIndex: number,
 ): Promise<void> {
   await ensureTable(table);
   await graphRequest(
-    `${getWorkbookPath()}/tables/${encodeURIComponent(table.name)}/rows/${rowIndex}`,
-    { method: 'DELETE' },
+    `${getWorkbookPath()}/tables/${encodeURIComponent(table.name)}/rows/itemAt(index=${rowIndex})`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify({ values: [Array.from({ length: table.columns.length }, () => '')] }),
+    },
   );
 }
 

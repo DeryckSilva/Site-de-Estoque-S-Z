@@ -1,6 +1,6 @@
 import {
   appendWorkbookTableRow,
-  deleteWorkbookTableRow,
+  clearWorkbookTableRow,
   excelColumnName,
   isSharePointWorkbookConfigured,
   listWorkbookTableRows,
@@ -1004,7 +1004,7 @@ export async function finalizeProductionSeparation(
       workbookHistoryValues(record, historyId, new Date().toISOString()),
     );
   }
-  await deleteWorkbookTableRow(separationWorkbookTables.current, activeRow.index);
+  await clearWorkbookTableRow(separationWorkbookTables.current, activeRow.index);
   return historyId;
 }
 
