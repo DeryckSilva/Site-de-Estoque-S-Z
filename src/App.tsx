@@ -43,9 +43,8 @@ import { PickupKioskTab } from './components/production/PickupKioskTab';
 import { EQUIPMENT_ITEMS } from './data/initialData';
 import {
   beginSharePointSignIn,
-  GraphRequestError,
+  getSharePointAccount,
   isSharePointWorkbookConfigured,
-  restoreSharePointWorkbookSession,
 } from './services/sharePointWorkbook';
 
 // ---------- Mock data (Base do Site) ----------
@@ -1135,10 +1134,6 @@ function getInitialView(): string {
 }
 
 function sharePointLoginErrorMessage(error: unknown): string {
-  if (error instanceof GraphRequestError && error.status === 403) {
-    const requestId = error.requestId ? `; request-id: ${error.requestId}` : '';
-    return `O Microsoft Graph negou o acesso durante ${error.operation} (HTTP 403; código: ${error.graphCode ?? 'não informado'}${requestId}). Envie esta mensagem para diagnóstico.`;
-  }
   const message = error instanceof Error
     ? error.message
     : typeof error === 'string'
@@ -1225,18 +1220,14 @@ export default function App() {
 
     let active = true;
     setCheckingSharePointSession(true);
-    void restoreSharePointWorkbookSession()
+    void getSharePointAccount()
       .then((account) => {
         if (!active) return;
-        if (account) {
-          setSharePointSessionReady(true);
-          setSharePointLoginError('');
-        } else {
-          setSharePointSessionReady(false);
-        }
+        setSharePointSessionReady(Boolean(account));
+        if (account) setSharePointLoginError('');
       })
       .catch((error) => {
-        console.error('Falha ao restaurar a sessão Microsoft:', error);
+        console.error('Falha ao restaurar a autenticação Microsoft:', error);
         if (active) {
           setSharePointSessionReady(false);
           setSharePointLoginError(sharePointLoginErrorMessage(error));
@@ -1334,7 +1325,7 @@ export default function App() {
               Identifique-se para operar.
             </h1>
             <p className="mt-3 text-sm leading-5 text-sky-100/70">
-              Entre com sua conta corporativa para acessar o sistema e a planilha compartilhada.
+              Entre com sua conta corporativa para acessar o sistema. A conexão com a planilha é feita separadamente na tela de separação.
             </p>
 
             {sharePointLoginError && (
