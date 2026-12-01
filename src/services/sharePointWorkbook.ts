@@ -201,6 +201,14 @@ function encodeSharingUrl(url: string): string {
   ) {
     throw new Error('A URL da pasta de trabalho deve apontar para sharepoint.com usando HTTPS.');
   }
+  if (
+    /\/:x:\/r\//i.test(parsedUrl.pathname) &&
+    (parsedUrl.searchParams.has('sourcedoc') || parsedUrl.searchParams.has('file'))
+  ) {
+    throw new Error(
+      'VITE_SHAREPOINT_WORKBOOK_URL precisa ser um link de compartilhamento. No Excel Online, use Compartilhar > Copiar link; não copie o endereço de abertura do navegador.',
+    );
+  }
   const bytes = new TextEncoder().encode(url);
   let binary = '';
   bytes.forEach((byte) => { binary += String.fromCharCode(byte); });
