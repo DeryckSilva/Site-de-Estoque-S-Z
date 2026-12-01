@@ -153,11 +153,10 @@ export function ProductionSeparationHistoryPanel() {
       )}
 
       <div className="overflow-x-auto rounded-lg border border-slate-200">
-        <table className="w-full min-w-[720px] border-collapse text-left text-sm">
+        <table className="w-full min-w-[620px] border-collapse text-left text-sm">
           <thead className="bg-slate-100 text-xs font-semibold text-slate-700">
             <tr>
               <th className="px-3 py-2">Pedido</th>
-              <th className="px-3 py-2">Cliente</th>
               <th className="px-3 py-2">Concluída em</th>
               <th className="px-3 py-2">Unidades</th>
               <th className="px-3 py-2">Detalhes</th>
@@ -165,7 +164,7 @@ export function ProductionSeparationHistoryPanel() {
           </thead>
           <tbody>
             {loading ? (
-              <tr><td colSpan={5} className="px-3 py-8 text-center text-slate-500">Carregando histórico...</td></tr>
+              <tr><td colSpan={4} className="px-3 py-8 text-center text-slate-500">Carregando histórico...</td></tr>
             ) : filteredRecords.length ? filteredRecords.map((record) => {
               const isExpanded = expandedId === record.id;
               return (
@@ -178,7 +177,7 @@ export function ProductionSeparationHistoryPanel() {
               );
             }) : (
               <tr>
-                <td colSpan={5} className="px-3 py-8 text-center text-sm text-slate-500">
+                <td colSpan={4} className="px-3 py-8 text-center text-sm text-slate-500">
                   {records.length ? 'Nenhuma separação corresponde aos filtros.' : 'Ainda não há separações concluídas.'}
                 </td>
               </tr>
@@ -206,7 +205,6 @@ function FragmentHistoryRow({
         <td className="px-3 py-2 font-medium text-slate-900">
           {record.orderNumber || (record.data.manual ? 'Sem pedido (manual)' : '—')}
         </td>
-        <td className="px-3 py-2 text-slate-700">{record.clientName || '—'}</td>
         <td className="px-3 py-2 text-slate-700">{formatDateTime(record.finalizedAt)}</td>
         <td className="px-3 py-2 text-slate-700">{record.data.equipment.length}</td>
         <td className="px-3 py-2">
@@ -218,26 +216,23 @@ function FragmentHistoryRow({
       </tr>
       {expanded && (
         <tr className="border-t border-slate-100 bg-slate-50">
-          <td colSpan={5} className="p-3">
-            <div className="overflow-x-auto">
-              <table className="min-w-[1800px] border-collapse text-left text-xs">
-                <thead className="bg-slate-200 text-slate-700">
-                  <tr>
-                    <th className="px-2 py-2">Unidade</th>
-                    {UNIT_COLUMNS.map((column) => <th key={column.key} className="px-2 py-2">{column.label}</th>)}
-                  </tr>
-                </thead>
-                <tbody>
-                  {record.data.equipment.map((unit, index) => (
-                    <tr key={unit.id} className="border-t border-slate-200 bg-white">
-                      <td className="px-2 py-1.5">{index + 1}</td>
-                      {UNIT_COLUMNS.map((column) => (
-                        <td key={column.key} className="px-2 py-1.5">{String(unit[column.key])}</td>
-                      ))}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+          <td colSpan={4} className="p-3">
+            <div className="grid gap-3 md:grid-cols-2 2xl:grid-cols-3">
+              {record.data.equipment.map((unit, index) => (
+                <article key={unit.id} className="min-w-0 rounded-lg border border-slate-200 bg-white p-3">
+                  <h3 className="mb-2 text-sm font-semibold text-slate-800">Unidade {index + 1}</h3>
+                  <dl className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-2">
+                    {UNIT_COLUMNS.map((column) => (
+                      <div key={column.key} className="min-w-0 rounded bg-slate-50 p-2">
+                        <dt className="text-xs text-slate-500">{column.label}</dt>
+                        <dd className="mt-1 break-all text-sm font-medium text-slate-900">
+                          {String(unit[column.key])}
+                        </dd>
+                      </div>
+                    ))}
+                  </dl>
+                </article>
+              ))}
             </div>
           </td>
         </tr>
