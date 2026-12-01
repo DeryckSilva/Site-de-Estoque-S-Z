@@ -40,6 +40,9 @@ export class GraphRequestError extends Error {
   constructor(
     message: string,
     readonly status: number,
+    readonly graphCode: string | null,
+    readonly operation: string,
+    readonly requestId: string | null,
   ) {
     super(message);
     this.name = 'GraphRequestError';
@@ -204,6 +207,19 @@ function encodeSharingUrl(url: string): string {
   return `u!${btoa(binary).replace(/=/g, '').replace(/\//g, '_').replace(/\+/g, '-')}`;
 }
 
+function getGraphOperation(path: string): string {
+  const endpoint = path.startsWith(`${graphBaseUrl}/`)
+    ? path.slice(graphBaseUrl.length)
+    : path;
+  if (endpoint.startsWith('/shares/')) return 'shares/driveItem';
+  if (endpoint.includes('/workbook/tables/')) return 'workbook/tables';
+  if (endpoint.includes('/workbook/tables')) return 'workbook/tables';
+  if (endpoint.includes('/workbook/worksheets/')) return 'workbook/worksheets';
+  if (endpoint.includes('/workbook/worksheets')) return 'workbook/worksheets';
+  if (endpoint.includes('/workbook')) return 'workbook';
+  return 'driveItem';
+}
+
 async function graphRequest<T>(
   path: string,
   init: RequestInit = {},
@@ -223,15 +239,36 @@ async function graphRequest<T>(
   if (!response.ok) {
     const responseText = await response.text();
     let message = responseText || `Microsoft Graph retornou HTTP ${response.status}.`;
+    let graphCode: string | null = null;
+    let requestId = response.headers.get('request-id');
     if (responseText) {
       try {
-        const body = JSON.parse(responseText) as { error?: { message?: unknown } };
+        const body = JSON.parse(responseText) as {
+          error?: {
+            code?: unknown;
+            message?: unknown;
+            innerError?: {
+              'request-id'?: unknown;
+              requestId?: unknown;
+            };
+          };
+        };
+        if (typeof body.error?.code === 'string') graphCode = body.error.code;
         if (typeof body.error?.message === 'string') message = body.error.message;
+        const bodyRequestId = body.error?.innerError?.['request-id']
+          ?? body.error?.innerError?.requestId;
+        if (!requestId && typeof bodyRequestId === 'string') requestId = bodyRequestId;
       } catch {
         message = responseText;
       }
     }
-    throw new GraphRequestError(message, response.status);
+    throw new GraphRequestError(
+      message,
+      response.status,
+      graphCode,
+      getGraphOperation(path),
+      requestId,
+    );
   }
   if (response.status === 204) return undefined as T;
   const responseText = await response.text();

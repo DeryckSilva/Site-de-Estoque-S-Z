@@ -1136,7 +1136,8 @@ function getInitialView(): string {
 
 function sharePointLoginErrorMessage(error: unknown): string {
   if (error instanceof GraphRequestError && error.status === 403) {
-    return 'A Microsoft recusou o acesso à planilha para esta conta. Escolha a conta corporativa que tem permissão de edição no arquivo. Se persistir, peça ao proprietário para compartilhar a planilha com essa conta e confirme o consentimento Files.ReadWrite no app do Entra.';
+    const requestId = error.requestId ? `; request-id: ${error.requestId}` : '';
+    return `O Microsoft Graph negou o acesso durante ${error.operation} (HTTP 403; código: ${error.graphCode ?? 'não informado'}${requestId}). Envie esta mensagem para diagnóstico.`;
   }
   const message = error instanceof Error
     ? error.message
