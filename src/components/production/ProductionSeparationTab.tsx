@@ -8,6 +8,7 @@ import {
 } from '../../services/productionSeparationService';
 import {
   beginSharePointSignIn,
+  GraphRequestError,
   isSharePointWorkbookConfigured,
   restoreSharePointWorkbookSession,
 } from '../../services/sharePointWorkbook';
@@ -65,6 +66,11 @@ function isDistinctFieldKey(key: keyof Omit<ProductionSeparationRow, 'id'>): key
 }
 
 function getErrorMessage(error: unknown): string {
+  if (error instanceof GraphRequestError) {
+    const graphCode = error.graphCode ?? 'não informado';
+    const requestId = error.requestId ? `; request-id: ${error.requestId}` : '';
+    return `Microsoft Graph falhou durante ${error.operation} (HTTP ${error.status}; código: ${graphCode}${requestId}). ${error.message}`;
+  }
   const message = error instanceof Error
     ? error.message
     : typeof error === 'object' && error && 'message' in error && typeof error.message === 'string'
