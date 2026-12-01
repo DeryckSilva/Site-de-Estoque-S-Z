@@ -42,7 +42,7 @@ import { PickupSignaturePage } from './components/production/PickupSignaturePage
 import { PickupKioskTab } from './components/production/PickupKioskTab';
 import { EQUIPMENT_ITEMS } from './data/initialData';
 import {
-  connectSharePointWorkbook,
+  beginSharePointSignIn,
   isSharePointWorkbookConfigured,
   restoreSharePointWorkbookSession,
 } from './services/sharePointWorkbook';
@@ -1139,6 +1139,9 @@ function sharePointLoginErrorMessage(error: unknown): string {
     : typeof error === 'string'
       ? error
       : 'Não foi possível conectar à conta Microsoft.';
+  if (message.includes('block_nested_popups')) {
+    return 'O navegador bloqueou a janela de autenticação. Atualize o site para usar o novo login Microsoft sem pop-up.';
+  }
   if (message.includes('interaction_in_progress')) {
     return 'Já existe um login Microsoft em andamento. Feche outras janelas de login e atualize a página para tentar novamente.';
   }
@@ -1149,7 +1152,6 @@ export default function App() {
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [currentView, setCurrentView] = useState<string>(getInitialView);
   const isPublicSignatureRoute = new URLSearchParams(window.location.search).get('view') === 'assinatura';
-  const [sharePointUser, setSharePointUser] = useState('');
   const [sharePointSessionReady, setSharePointSessionReady] = useState(
     !isSharePointWorkbookConfigured || isPublicSignatureRoute,
   );
@@ -1199,9 +1201,7 @@ export default function App() {
     setSigningInToSharePoint(true);
     setSharePointLoginError('');
     try {
-      const account = await connectSharePointWorkbook();
-      setSharePointUser(account.name || account.username);
-      setSharePointSessionReady(true);
+      await beginSharePointSignIn();
     } catch (error) {
       console.error('Falha ao conectar a conta Microsoft:', error);
       setSharePointLoginError(sharePointLoginErrorMessage(error));
@@ -1224,7 +1224,6 @@ export default function App() {
       .then((account) => {
         if (!active) return;
         if (account) {
-          setSharePointUser(account.name || account.username);
           setSharePointSessionReady(true);
           setSharePointLoginError('');
         } else {
@@ -1295,56 +1294,72 @@ export default function App() {
 
   if (isSharePointWorkbookConfigured && !sharePointSessionReady) {
     return (
-      <main className="flex min-h-screen items-center justify-center bg-slate-100 p-4">
-        <section className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-8 shadow-lg">
-          <div className="mb-6 flex items-center gap-3">
-            <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-emerald-500 text-white">
-              <Boxes className="h-5 w-5" />
-            </span>
-            <div>
-              <p className="text-sm font-bold text-slate-900">Produção &amp; Logística S&amp;Z</p>
-              <p className="text-xs text-slate-500">Acesso ao SharePoint</p>
-            </div>
-          </div>
-          <h1 className="text-xl font-bold text-slate-900">Entrar com a conta Microsoft</h1>
-          <p className="mt-2 text-sm text-slate-600">
-            Use sua conta corporativa autorizada para conectar a planilha e acessar o sistema.
-          </p>
-          {sharePointUser && (
-            <p className="mt-4 rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800">
-              Sessão de {sharePointUser} restaurada.
+      <main className="relative flex min-h-screen overflow-hidden bg-[#041a36] text-white">
+        <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
+          <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_70%_45%,rgba(16,62,116,0.58),transparent_58%),linear-gradient(115deg,#061b37_0%,#03152c_55%,#041a36_100%)]" />
+          <div className="absolute right-[5%] top-1/2 aspect-square w-[min(62vw,680px)] -translate-y-1/2 rounded-full border border-sky-200/10 bg-[radial-gradient(circle_at_38%_34%,rgba(34,90,150,0.2),rgba(3,21,44,0.05)_58%,transparent_70%)] shadow-[0_0_100px_rgba(42,112,190,0.08)]" />
+          <div className="absolute right-[9%] top-1/2 aspect-square w-[min(54vw,590px)] -translate-y-1/2 rounded-full opacity-35 [background-image:radial-gradient(circle,rgba(150,198,238,0.75)_1px,transparent_1.4px)] [background-size:8px_8px] [mask-image:radial-gradient(circle,black_0%,black_56%,transparent_57%)]" />
+          <div className="absolute -bottom-48 -right-36 h-[34rem] w-[70rem] rotate-[-28deg] border-t-[18px] border-sky-200/[0.04]" />
+        </div>
+
+        <header className="absolute left-6 right-6 top-6 z-10 flex items-start justify-between sm:left-10 sm:right-10 sm:top-8">
+          <div>
+            <p className="text-3xl font-black tracking-[0.12em] text-white">KIRAS9</p>
+            <p className="mt-1 text-[9px] uppercase tracking-[0.22em] text-sky-100/65">
+              Produção &amp; Logística S&amp;Z
             </p>
-          )}
-          {sharePointLoginError && (
-            <div role="alert" className="mt-4 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">
-              <p>{sharePointLoginError}</p>
-              {sharePointLoginError.includes('interaction_in_progress') && (
-                <button
-                  type="button"
-                  onClick={() => window.location.reload()}
-                  className="mt-2 font-semibold underline"
-                >
-                  Atualizar a página
-                </button>
-              )}
+          </div>
+          <div className="text-right text-[10px] uppercase tracking-[0.2em] text-sky-100/55">
+            <p>Acesso corporativo</p>
+            <p className="mt-1">Microsoft 365</p>
+          </div>
+        </header>
+
+        <div className="relative z-10 flex min-h-screen w-full items-center px-6 py-28 sm:px-10">
+          <section className="w-full max-w-[340px] rounded-xl border border-white/10 bg-white/[0.06] p-6 shadow-2xl shadow-black/20 backdrop-blur-md sm:p-7">
+            <div className="mb-5 inline-flex items-center gap-2 rounded-full border border-sky-200/20 bg-sky-200/[0.06] px-3 py-1 text-[9px] font-semibold uppercase tracking-[0.18em] text-sky-100">
+              <span className="h-1.5 w-1.5 rounded-full bg-sky-300" />
+              Acesso restrito
+              <span className="text-sky-100/50">·</span>
+              Uso interno
             </div>
-          )}
-          <button
-            type="button"
-            disabled={checkingSharePointSession || signingInToSharePoint}
-            onClick={() => void handleSharePointSignIn()}
-            className="mt-6 flex w-full items-center justify-center gap-2 rounded-lg bg-emerald-700 px-4 py-3 text-sm font-semibold text-white hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-60"
-          >
-            {checkingSharePointSession
-              ? 'Verificando sessão...'
-              : signingInToSharePoint
-                ? 'Conectando...'
-                : 'Entrar e conectar ao SharePoint'}
-          </button>
-          <p className="mt-4 text-center text-xs text-slate-500">
-            A sessão fica ativa enquanto esta aba estiver aberta.
-          </p>
-        </section>
+            <h1 className="text-2xl font-bold leading-tight text-white">
+              Identifique-se para operar.
+            </h1>
+            <p className="mt-3 text-sm leading-5 text-sky-100/70">
+              Entre com sua conta corporativa para acessar o sistema e a planilha compartilhada.
+            </p>
+
+            {sharePointLoginError && (
+              <div role="alert" className="mt-5 rounded-lg border border-red-300/25 bg-red-400/10 p-3 text-xs leading-5 text-red-100">
+                {sharePointLoginError}
+              </div>
+            )}
+
+            <button
+              type="button"
+              disabled={checkingSharePointSession || signingInToSharePoint}
+              onClick={() => void handleSharePointSignIn()}
+              className="mt-6 flex w-full items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-3 text-sm font-semibold text-white transition-colors hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {checkingSharePointSession
+                ? 'Verificando sessão...'
+                : signingInToSharePoint
+                  ? 'Redirecionando para Microsoft...'
+                  : 'Entrar com Microsoft'}
+            </button>
+            <p className="mt-4 text-center text-[11px] leading-5 text-sky-100/55">
+              A senha é informada somente na página oficial da Microsoft.
+              <br />
+              A sessão permanece ativa enquanto esta aba estiver aberta.
+            </p>
+          </section>
+        </div>
+
+        <footer className="absolute bottom-6 left-6 right-6 z-10 flex justify-between border-t border-white/10 pt-3 text-[9px] uppercase tracking-[0.16em] text-sky-100/40 sm:left-10 sm:right-10">
+          <span>KIRAS9</span>
+          <span>Santos &amp; Zanon · Tecnologia e Rastreamento</span>
+        </footer>
       </main>
     );
   }

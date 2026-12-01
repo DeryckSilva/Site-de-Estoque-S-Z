@@ -31,7 +31,7 @@ const msalConfig: Configuration | undefined = tenantId && clientId
 
 let msalApplication: PublicClientApplication | null = null;
 let msalInitialization: Promise<void> | null = null;
-let interactiveAuthRequest: Promise<AuthenticationResult> | null = null;
+let msalRedirectHandling: Promise<AuthenticationResult | null> | null = null;
 let workbookDriveId: string | null = null;
 let workbookItemId: string | null = null;
 const initializedTables = new Set<string>();
@@ -126,22 +126,22 @@ async function getApplication(): Promise<PublicClientApplication> {
     const { PublicClientApplication } = await import('@azure/msal-browser');
     msalApplication = new PublicClientApplication(msalConfig);
   }
-  if (!msalInitialization) msalInitialization = msalApplication.initialize();
+  const application = msalApplication;
+  if (!msalInitialization) msalInitialization = application.initialize();
   await msalInitialization;
-  return msalApplication;
-}
-
-async function runInteractiveRequest(
-  request: () => Promise<AuthenticationResult>,
-): Promise<AuthenticationResult> {
-  if (interactiveAuthRequest) return interactiveAuthRequest;
-  const pendingRequest = request();
-  interactiveAuthRequest = pendingRequest;
-  try {
-    return await pendingRequest;
-  } finally {
-    if (interactiveAuthRequest === pendingRequest) interactiveAuthRequest = null;
+  if (!msalRedirectHandling) {
+    msalRedirectHandling = application.handleRedirectPromise()
+      .then((result) => {
+        if (result?.account) application.setActiveAccount(result.account);
+        return result;
+      })
+      .catch((error: unknown) => {
+        msalRedirectHandling = null;
+        throw error;
+      });
   }
+  await msalRedirectHandling;
+  return application;
 }
 
 export async function getSharePointAccount(): Promise<AccountInfo | null> {
@@ -152,17 +152,12 @@ export async function getSharePointAccount(): Promise<AccountInfo | null> {
   return account;
 }
 
-async function acquireAccessToken(interactive: boolean): Promise<AuthenticationResult> {
+async function acquireAccessToken(): Promise<AuthenticationResult> {
   const application = await getApplication();
   const account = application.getActiveAccount() ?? application.getAllAccounts()[0];
 
   if (!account) {
-    if (!interactive) {
-      throw new Error('Conecte sua conta Microsoft para acessar a planilha compartilhada.');
-    }
-    const login = await runInteractiveRequest(() => application.loginPopup({ scopes: [graphScope] }));
-    application.setActiveAccount(login.account);
-    return login;
+    throw new Error('Entre com sua conta Microsoft para acessar a planilha compartilhada.');
   }
 
   try {
@@ -170,15 +165,22 @@ async function acquireAccessToken(interactive: boolean): Promise<AuthenticationR
   } catch (error) {
     const { InteractionRequiredAuthError } = await import('@azure/msal-browser');
     if (!(error instanceof InteractionRequiredAuthError)) throw error;
-    if (!interactive) {
-      throw new Error('Sua sessão Microsoft expirou. Conecte novamente para continuar usando a planilha.');
-    }
-    const token = await runInteractiveRequest(() =>
-      application.acquireTokenPopup({ scopes: [graphScope], account }),
-    );
-    application.setActiveAccount(token.account);
-    return token;
+    throw new Error('Sua sessão Microsoft precisa ser renovada. Entre novamente para continuar usando a planilha.');
   }
+}
+
+export async function beginSharePointSignIn(): Promise<void> {
+  const application = await getApplication();
+  const account = application.getActiveAccount() ?? application.getAllAccounts()[0];
+  const request = {
+    scopes: [graphScope],
+    redirectStartPage: window.location.href,
+  };
+  if (account) {
+    await application.acquireTokenRedirect({ ...request, account });
+    return;
+  }
+  await application.loginRedirect(request);
 }
 
 function getWorkbookPath(): string {
@@ -212,7 +214,7 @@ async function graphRequest<T>(
   init: RequestInit = {},
   token?: string,
 ): Promise<T> {
-  const accessToken = token ?? (await acquireAccessToken(false)).accessToken;
+  const accessToken = token ?? (await acquireAccessToken()).accessToken;
   const url = path.startsWith('https://') ? path : `${graphBaseUrl}${path}`;
   if (path.startsWith('https://') && !path.startsWith(`${graphBaseUrl}/`)) {
     throw new Error('O Graph retornou um endereço de paginação inválido.');
@@ -379,17 +381,7 @@ async function initializeWorkbook(token: string): Promise<void> {
 export async function restoreSharePointWorkbookSession(): Promise<AccountInfo | null> {
   const account = await getSharePointAccount();
   if (!account) return null;
-  const token = await acquireAccessToken(false);
-  await initializeWorkbook(token.accessToken);
-  return account;
-}
-
-export async function connectSharePointWorkbook(): Promise<AccountInfo> {
-  const token = await acquireAccessToken(true);
-  const application = await getApplication();
-  const account = token.account ?? application.getActiveAccount() ?? application.getAllAccounts()[0];
-  if (!account) throw new Error('O login Microsoft não retornou uma conta válida.');
-  application.setActiveAccount(account);
+  const token = await acquireAccessToken();
   await initializeWorkbook(token.accessToken);
   return account;
 }

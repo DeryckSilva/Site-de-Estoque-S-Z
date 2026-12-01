@@ -7,7 +7,7 @@ import {
   saveProductionSeparation,
 } from '../../services/productionSeparationService';
 import {
-  connectSharePointWorkbook,
+  beginSharePointSignIn,
   getSharePointAccount,
   isSharePointWorkbookConfigured,
 } from '../../services/sharePointWorkbook';
@@ -299,10 +299,7 @@ export function ProductionSeparationTab() {
     setIsConnecting(true);
     setErrorMessage('');
     try {
-      const account = await connectSharePointWorkbook();
-      setConnectedUser(account.name || account.username);
-      setNotice('Conectado ao Excel Online. A sequência, o histórico e as trocas serão salvos na planilha.');
-      await refreshCurrentSequence();
+      await beginSharePointSignIn();
     } catch (error) {
       console.error('Falha ao conectar a planilha do SharePoint:', error);
       setErrorMessage(`Não foi possível conectar ao Excel Online. ${getErrorMessage(error)}`);
