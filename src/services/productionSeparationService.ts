@@ -982,7 +982,7 @@ export async function finalizeProductionSeparation(
   }
   const activeRecord = parseWorkbookCurrentRow(activeRow);
   if (activeRecord.revision !== record.revision) {
-    throw new Error('A sequência foi alterada por outra pessoa. Atualize a tela antes de finalizar.');
+    throw new Error('A sequência foi alterada na planilha compartilhada. Carregue a versão mais recente antes de arquivar.');
   }
 
   const historyRows = await listWorkbookTableRows(separationWorkbookTables.history);
@@ -1069,7 +1069,7 @@ export async function saveProductionSeparation(
   }
   const current = parseWorkbookCurrentRow(existing);
   if (current.revision !== record.revision) {
-    throw new Error('Este pedido foi alterado em outro computador. Atualize a página antes de salvar novamente.');
+    throw new Error('A sequência foi alterada na planilha compartilhada desde a última atualização. Carregue a versão mais recente antes de salvar.');
   }
 
   const saved: SharedProductionSeparation = {

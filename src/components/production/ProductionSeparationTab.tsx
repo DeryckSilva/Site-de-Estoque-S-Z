@@ -207,6 +207,7 @@ export function ProductionSeparationTab() {
   const [signedInUser, setSignedInUser] = useState('');
   const [connectedUser, setConnectedUser] = useState('');
   const [isDirty, setIsDirty] = useState(false);
+  const [sequenceConflict, setSequenceConflict] = useState(false);
   const [serialBatch, setSerialBatch] = useState('');
   const [ccidBatch, setCcidBatch] = useState('');
   const [activeSection, setActiveSection] = useState<SeparationSection>('current');
@@ -234,13 +235,15 @@ export function ProductionSeparationTab() {
           incoming.revision !== previous.revision || incoming.updatedAt !== previous.updatedAt
         ));
       if (currentChanged) {
-        setErrorMessage('A sequência foi alterada por outra pessoa. Atualize antes de salvar suas alterações.');
+        setSequenceConflict(true);
+        setErrorMessage('A sequência foi alterada na planilha compartilhada enquanto você editava. Carregue a versão mais recente antes de salvar.');
       }
       return;
     }
 
     sharedRecordRef.current = incoming;
     setSharedRecord(incoming);
+    setSequenceConflict(false);
     if (incoming) {
       setSequence(fromRecord(incoming));
       setOrderNumber(incoming.orderNumber);
@@ -430,6 +433,7 @@ export function ProductionSeparationTab() {
       sharedRecordRef.current = saved;
       setSequence(fromRecord(saved));
       markDirty(false);
+      setSequenceConflict(false);
       setNotice(isSharePointWorkbookConfigured
         ? 'Sequência salva na planilha do SharePoint e compartilhada com a equipe.'
         : 'Sequência salva localmente neste navegador; não está compartilhada com a equipe.');
@@ -437,6 +441,7 @@ export function ProductionSeparationTab() {
     } catch (error) {
       console.error('Falha ao salvar a sequência compartilhada:', error);
       const message = getErrorMessage(error);
+      if (message.includes('alterada na planilha compartilhada')) setSequenceConflict(true);
       setErrorMessage(`A sequência está visível nesta tela, mas não foi salva no compartilhamento. ${message}`);
       return null;
     } finally {
@@ -529,9 +534,46 @@ export function ProductionSeparationTab() {
       setActiveSection('history');
     } catch (error) {
       console.error('Falha ao finalizar e arquivar a separação:', error);
-      setErrorMessage(`Não foi possível arquivar a separação. ${getErrorMessage(error)}`);
+      const message = getErrorMessage(error);
+      if (message.includes('alterada na planilha compartilhada')) setSequenceConflict(true);
+      setErrorMessage(`Não foi possível arquivar a separação. ${message}`);
     } finally {
       setFinalizing(false);
+    }
+  }
+
+  async function handleReloadLatestSequence() {
+    if (
+      isDirtyRef.current &&
+      !window.confirm('A tela tem alterações locais não salvas. Ao carregar a versão da planilha, essas alterações serão descartadas. Deseja continuar?')
+    ) {
+      return;
+    }
+
+    setSaving(true);
+    isSavingRef.current = true;
+    try {
+      const records = await listProductionSeparations();
+      const latest = records.find((record) => record.id === CURRENT_SEQUENCE_ID) || null;
+      sharedRecordRef.current = latest;
+      setSharedRecord(latest);
+      setSequence(latest ? fromRecord(latest) : null);
+      setOrderNumber(latest?.orderNumber ?? '');
+      setSeparationMode(latest?.manual ? 'manual' : 'order');
+      setSerialBatch('');
+      setCcidBatch('');
+      markDirty(false);
+      setSequenceConflict(false);
+      setErrorMessage('');
+      setNotice(latest
+        ? 'Versão mais recente carregada da planilha. Revise-a antes de continuar.'
+        : 'A planilha não contém uma separação atual.');
+    } catch (error) {
+      console.error('Falha ao carregar a versão mais recente da separação:', error);
+      setErrorMessage(`Não foi possível carregar a versão mais recente. ${getErrorMessage(error)}`);
+    } finally {
+      isSavingRef.current = false;
+      setSaving(false);
     }
   }
 
@@ -819,6 +861,16 @@ export function ProductionSeparationTab() {
         <div role="alert" className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">
           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
           <span>{errorMessage}</span>
+          {sequenceConflict && (
+            <button
+              type="button"
+              disabled={saving || finalizing}
+              onClick={() => void handleReloadLatestSequence()}
+              className="ml-auto shrink-0 rounded border border-red-300 bg-white px-2 py-1 text-xs font-semibold text-red-800 hover:bg-red-100 disabled:opacity-60"
+            >
+              Carregar versão da planilha
+            </button>
+          )}
         </div>
       )}
       {notice && <p className="rounded-lg bg-slate-100 px-3 py-2 text-sm text-slate-700">{notice}</p>}
@@ -858,7 +910,7 @@ export function ProductionSeparationTab() {
               {isDirty && (
                 <button
                   type="button"
-                  disabled={saving || finalizing}
+                  disabled={saving || finalizing || sequenceConflict}
                   onClick={() => void persistSequence(sequence)}
                   className="inline-flex items-center gap-2 rounded-md bg-emerald-700 px-3 py-2 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-60"
                 >
@@ -869,7 +921,7 @@ export function ProductionSeparationTab() {
               {sequence && (
                 <button
                   type="button"
-                  disabled={saving || finalizing}
+                  disabled={saving || finalizing || sequenceConflict}
                   onClick={() => void handleFinalize()}
                   className="inline-flex items-center gap-2 rounded-md bg-blue-700 px-3 py-2 text-sm font-semibold text-white hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-60"
                 >
