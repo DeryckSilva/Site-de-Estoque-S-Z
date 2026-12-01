@@ -1130,6 +1130,7 @@ function getInitialView(): string {
   if (view === 'assinaturas') return 'assinaturas';
   if (view === 'retirada-interativa') return 'retirada_interativa';
   if (view === 'mapa-ao-vivo') return 'mapeamento_ao_vivo';
+  if (view === 'separacao-de-pedidos') return 'separacao_producao';
   return 'ordens_producao';
 }
 
@@ -1173,6 +1174,7 @@ export default function App() {
     if (viewId === 'mapeamento_ao_vivo') url.searchParams.set('view', 'mapa-ao-vivo');
     else if (viewId === 'assinaturas') url.searchParams.set('view', 'assinaturas');
     else if (viewId === 'retirada_interativa') url.searchParams.set('view', 'retirada-interativa');
+    else if (viewId === 'separacao_producao') url.searchParams.set('view', 'separacao-de-pedidos');
     else url.searchParams.delete('view');
     window.history.pushState({}, '', url);
   };

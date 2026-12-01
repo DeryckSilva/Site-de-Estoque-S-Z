@@ -8,8 +8,8 @@ import {
 } from '../../services/productionSeparationService';
 import {
   beginSharePointSignIn,
-  getSharePointAccount,
   isSharePointWorkbookConfigured,
+  restoreSharePointWorkbookSession,
 } from '../../services/sharePointWorkbook';
 import type {
   ProductionSeparationRecord,
@@ -245,7 +245,7 @@ export function ProductionSeparationTab() {
         return;
       }
       try {
-        const account = await getSharePointAccount();
+        const account = await restoreSharePointWorkbookSession();
         if (!active) return;
         if (account) {
           setConnectedUser(account.name || account.username);
