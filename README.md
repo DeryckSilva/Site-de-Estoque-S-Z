@@ -8,6 +8,8 @@ A aba **Separação de pedidos** lê a aba `Lançamentos` da planilha de pedidos
 
 Separações, histórico e trocas podem usar diretamente o Excel Online em **Automação Do Mapeamento.xlsx**. O site cria as abas `SeparacoesAtuais`, `HistoricoSeparacoes` e `HistoricoTrocas` sem modificar as abas existentes. As alterações são gravadas no SharePoint; a sequência atual é verificada a cada 5 segundos e os históricos a cada 15 segundos. O acesso exige que cada usuário entre com uma conta corporativa autorizada.
 
+Para compatibilidade com os registros antigos, o site também lê a aba `BD` sem alterá-la. Agrupa as unidades por pedido e data de entrega à Produção; para trocas, usa `Serial Equipamento` → `Devolução/Troca` e `CCID` → `Troca de CCID`, com data e responsável da mesma linha. Esses registros são exibidos junto com os novos históricos; como `BD` não tem coluna de cliente, o cliente antigo aparece em branco.
+
 Se o Graph estiver indisponível, **Copiar para Excel** copia a sequência atual ou uma troca como linhas tabuladas. Para manter a equipe atualizada durante a falha, cole os dados na próxima linha vazia das abas `Contingência - Separações` e `Contingência - Trocas` da mesma pasta de trabalho; crie as abas se necessário e remova o cabeçalho repetido ao acrescentar registros. A cópia não grava automaticamente no Excel: ela só fica compartilhada depois de colada na pasta de trabalho. Consulte e mantenha o histórico diretamente nela até a conexão do site voltar.
 
 ## Desenvolvimento local

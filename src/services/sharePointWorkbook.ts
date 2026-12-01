@@ -78,6 +78,7 @@ interface GraphTableRow {
 
 interface GraphRange {
   values?: unknown[][];
+  text?: unknown[][];
 }
 
 interface GraphCollection<T> {
@@ -485,6 +486,17 @@ export async function deleteWorkbookTableRow(
     `${getWorkbookPath()}/tables/${encodeURIComponent(table.name)}/rows/${rowIndex}`,
     { method: 'DELETE' },
   );
+}
+
+export async function listWorkbookWorksheetValues(worksheetName: string): Promise<unknown[][]> {
+  const worksheet = (await listWorksheets()).find((item) => item.name === worksheetName);
+  if (!worksheet) {
+    throw new Error(`A aba ${worksheetName} não foi encontrada na pasta de trabalho.`);
+  }
+  const range = await graphRequest<GraphRange>(
+    `${getWorkbookPath()}/worksheets/${encodeURIComponent(worksheet.id)}/usedRange(valuesOnly=true)`,
+  );
+  return range.text?.length ? range.text : range.values ?? [];
 }
 
 export { getRows as listWorkbookTableRows };

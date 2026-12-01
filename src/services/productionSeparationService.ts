@@ -3,6 +3,7 @@ import {
   deleteWorkbookTableRow,
   isSharePointWorkbookConfigured,
   listWorkbookTableRows,
+  listWorkbookWorksheetValues,
   replaceWorkbookTableRow,
   separationWorkbookTables,
 } from './sharePointWorkbook';
@@ -19,7 +20,17 @@ import type {
 const LOCAL_CURRENT_KEY = 'kiraso_production_separation_current';
 const LOCAL_HISTORY_KEY = 'kiraso_production_separation_history';
 const LOCAL_SWAPS_KEY = 'kiraso_production_equipment_swaps';
+const LEGACY_HISTORY_SHEET = 'BD';
+const LEGACY_HISTORY_CACHE_MS = 15_000;
 const MAX_EXCEL_CELL_LENGTH = 32_767;
+
+interface LegacyWorkbookHistory {
+  separations: CompletedProductionSeparation[];
+  swaps: ProductionEquipmentSwap[];
+}
+
+let legacyWorkbookHistoryCache: { loadedAt: number; history: LegacyWorkbookHistory } | null = null;
+let legacyWorkbookHistoryRequest: Promise<LegacyWorkbookHistory> | null = null;
 
 function readLocalRows<T>(key: string, fallback: T): T {
   try {
@@ -123,6 +134,284 @@ function timestampText(value: unknown): string {
 function dateOnlyText(value: unknown): string {
   const text = timestampText(value);
   return text ? text.slice(0, 10) : '';
+}
+
+function normalizeHeader(value: unknown): string {
+  return cellText(value)
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '');
+}
+
+function legacyHeaderIndex(headers: unknown[], name: string): number {
+  const index = headers.findIndex((value) => normalizeHeader(value) === normalizeHeader(name));
+  if (index < 0) throw new Error(`A aba BD não contém a coluna "${name}".`);
+  return index;
+}
+
+function isValidLegacyDate(value: string): boolean {
+  const date = new Date(`${value}T00:00:00.000Z`);
+  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+
+function legacyDate(value: unknown, rowNumber: number, columnName: string): string {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    const date = dateOnlyText(value);
+    if (date) return date;
+  } else {
+    const text = cellText(value).trim();
+    if (!text) return '';
+    const brazilianDate = /^(\d{1,2})\/(\d{1,2})\/(\d{4})/.exec(text);
+    if (brazilianDate) {
+      const date = `${brazilianDate[3]}-${brazilianDate[2].padStart(2, '0')}-${brazilianDate[1].padStart(2, '0')}`;
+      if (isValidLegacyDate(date)) return date;
+    } else {
+      const isoDate = /^(\d{4}-\d{2}-\d{2})/.exec(text);
+      if (isoDate && isValidLegacyDate(isoDate[1])) {
+        return isoDate[1];
+      }
+      const parsed = new Date(text);
+      if (!Number.isNaN(parsed.getTime())) return parsed.toISOString().slice(0, 10);
+    }
+  }
+  throw new Error(`A data da coluna "${columnName}" na linha ${rowNumber} da aba BD é inválida.`);
+}
+
+function legacyId(kind: string, parts: string[]): string {
+  return `bd-${kind}-${encodeURIComponent(parts.join('\u001f'))}`;
+}
+
+function parseLegacyWorkbookHistory(rows: unknown[][]): LegacyWorkbookHistory {
+  const headerRowIndex = rows.findIndex((row) =>
+    ['Pedido', 'Serial Equipamento', 'CCID'].every((name) =>
+      row.some((value) => normalizeHeader(value) === normalizeHeader(name)),
+    ),
+  );
+  if (headerRowIndex < 0) {
+    throw new Error('Não encontrei os cabeçalhos esperados na aba BD; não importei os dados.');
+  }
+
+  const headers = rows[headerRowIndex];
+  const columns = {
+    orderNumber: legacyHeaderIndex(headers, 'Pedido'),
+    equipmentType: legacyHeaderIndex(headers, 'Tipo Equipamento'),
+    serialNumber: legacyHeaderIndex(headers, 'Serial Equipamento'),
+    ccid: legacyHeaderIndex(headers, 'CCID'),
+    terminalColor: legacyHeaderIndex(headers, 'Cor Termo'),
+    terminalSize: legacyHeaderIndex(headers, 'Tam termo'),
+    terminalDiameter: legacyHeaderIndex(headers, 'Diâmetro'),
+    terminalQuantity: legacyHeaderIndex(headers, 'Qtd. Termo'),
+    batteryType: legacyHeaderIndex(headers, 'Bateria'),
+    kraftBoxType: legacyHeaderIndex(headers, 'Tipo Cx Kraft'),
+    kraftQuantity: legacyHeaderIndex(headers, 'Qtd Kraft'),
+    box3dType: legacyHeaderIndex(headers, 'Tipo Cx 3D'),
+    box3dQuantity: legacyHeaderIndex(headers, 'Qtd. 3D'),
+    magnetType: legacyHeaderIndex(headers, 'Tipo Imã'),
+    magnetQuantity: legacyHeaderIndex(headers, 'Qtd. Imã'),
+    separationDate: legacyHeaderIndex(headers, 'Data de entrega à Produção'),
+    responsible: legacyHeaderIndex(headers, 'Responsável'),
+    swapDate: legacyHeaderIndex(headers, 'Data de Entrega'),
+    replacementSerial: legacyHeaderIndex(headers, 'Devolução/Troca'),
+    replacementCcid: legacyHeaderIndex(headers, 'Troca de CCID'),
+  };
+
+  const separationGroups = new Map<string, {
+    orderNumber: string;
+    separationDate: string;
+    equipment: SeparatedEquipment[];
+  }>();
+  const swaps: ProductionEquipmentSwap[] = [];
+
+  for (let rowIndex = headerRowIndex + 1; rowIndex < rows.length; rowIndex += 1) {
+    const row = rows[rowIndex] ?? [];
+    const value = (columnIndex: number) => cellText(cellValue(row, columnIndex)).trim();
+    const orderNumber = value(columns.orderNumber);
+    const serialNumber = value(columns.serialNumber);
+    const ccid = value(columns.ccid);
+    const replacementSerial = value(columns.replacementSerial);
+    const replacementCcid = value(columns.replacementCcid);
+    const responsible = value(columns.responsible);
+    const equipmentType = value(columns.equipmentType);
+
+    const hasSeparationData = [
+      equipmentType,
+      serialNumber,
+      ccid,
+      value(columns.terminalColor),
+      value(columns.terminalSize),
+      value(columns.terminalDiameter),
+      value(columns.terminalQuantity),
+      value(columns.batteryType),
+      value(columns.kraftBoxType),
+      value(columns.kraftQuantity),
+      value(columns.box3dType),
+      value(columns.box3dQuantity),
+      value(columns.magnetType),
+      value(columns.magnetQuantity),
+      value(columns.separationDate),
+      responsible,
+    ].some(Boolean);
+
+    if (!orderNumber) {
+      if (hasSeparationData || replacementSerial || replacementCcid) {
+        throw new Error(`A linha ${rowIndex + 1} da aba BD tem dados, mas não tem número do pedido.`);
+      }
+      continue;
+    }
+
+    if (hasSeparationData) {
+      const separationDate = legacyDate(
+        cellValue(row, columns.separationDate),
+        rowIndex + 1,
+        'Data de entrega à Produção',
+      );
+      const groupKey = `${orderNumber}\u001f${separationDate}`;
+      let group = separationGroups.get(groupKey);
+      if (!group) {
+        group = { orderNumber, separationDate, equipment: [] };
+        separationGroups.set(groupKey, group);
+      }
+      group.equipment.push({
+        id: '',
+        equipmentType,
+        serialNumber,
+        ccid,
+        terminalColor: value(columns.terminalColor),
+        terminalSize: value(columns.terminalSize),
+        terminalDiameter: value(columns.terminalDiameter),
+        terminalQuantity: value(columns.terminalQuantity),
+        batteryType: value(columns.batteryType),
+        kraftBoxType: value(columns.kraftBoxType),
+        kraftQuantity: value(columns.kraftQuantity),
+        box3dType: value(columns.box3dType),
+        box3dQuantity: value(columns.box3dQuantity),
+        magnetType: value(columns.magnetType),
+        magnetQuantity: value(columns.magnetQuantity),
+        productionDeliveryDate: separationDate,
+        productionResponsible: responsible,
+      });
+    }
+
+    if (replacementSerial || replacementCcid) {
+      const swappedOn = legacyDate(
+        cellValue(row, columns.swapDate),
+        rowIndex + 1,
+        'Data de Entrega',
+      );
+      if (!swappedOn) {
+        throw new Error(`A troca na linha ${rowIndex + 1} da aba BD não tem data de entrega.`);
+      }
+      if (replacementSerial) {
+        if (!serialNumber) {
+          throw new Error(`A troca de equipamento na linha ${rowIndex + 1} da aba BD não tem serial antigo.`);
+        }
+        swaps.push({
+          id: legacyId('swap', [
+            orderNumber,
+            swappedOn,
+            'serial',
+            equipmentType,
+            serialNumber,
+            replacementSerial,
+            responsible,
+          ]),
+          orderNumber,
+          clientName: '',
+          equipmentType,
+          component: 'serial',
+          previousValue: serialNumber,
+          newValue: replacementSerial,
+          responsible,
+          swappedOn,
+        });
+      }
+      if (replacementCcid) {
+        if (!ccid) {
+          throw new Error(`A troca de CCID na linha ${rowIndex + 1} da aba BD não tem CCID antigo.`);
+        }
+        swaps.push({
+          id: legacyId('swap', [
+            orderNumber,
+            swappedOn,
+            'ccid',
+            equipmentType,
+            ccid,
+            replacementCcid,
+            responsible,
+          ]),
+          orderNumber,
+          clientName: '',
+          equipmentType,
+          component: 'ccid',
+          previousValue: ccid,
+          newValue: replacementCcid,
+          responsible,
+          swappedOn,
+        });
+      }
+    }
+  }
+
+  const separations = [...separationGroups.values()].map((group) => {
+    const id = legacyId('separation', [group.orderNumber, group.separationDate]);
+    const equipment = group.equipment.map((item, index) => ({
+      ...item,
+      id: `${id}-unit-${index + 1}`,
+    }));
+    const responsible = equipment.find((item) => item.productionResponsible)?.productionResponsible ?? '';
+    const record: ProductionSeparationRecord = {
+      id,
+      orderNumber: group.orderNumber,
+      clientName: '',
+      orderDetails: {
+        requestedQuantity: equipment.length,
+        productType: '',
+        operator: '',
+        equipmentModel: '',
+        modelVariation: '',
+        colorVariation: '',
+        businessType: '',
+        deliveryType: '',
+        requestDate: '',
+        expectedDeliveryDate: '',
+      },
+      separatedBy: responsible,
+      deliveryResponsible: responsible,
+      separationDate: group.separationDate,
+      equipment,
+    };
+    return {
+      id,
+      orderNumber: group.orderNumber,
+      clientName: '',
+      finalizedAt: group.separationDate ? `${group.separationDate}T12:00:00.000Z` : '',
+      data: record,
+    };
+  });
+
+  return { separations, swaps };
+}
+
+async function getLegacyWorkbookHistory(): Promise<LegacyWorkbookHistory> {
+  if (
+    legacyWorkbookHistoryCache &&
+    Date.now() - legacyWorkbookHistoryCache.loadedAt < LEGACY_HISTORY_CACHE_MS
+  ) {
+    return legacyWorkbookHistoryCache.history;
+  }
+  if (!legacyWorkbookHistoryRequest) {
+    legacyWorkbookHistoryRequest = listWorkbookWorksheetValues(LEGACY_HISTORY_SHEET)
+      .then(parseLegacyWorkbookHistory)
+      .then((history) => {
+        legacyWorkbookHistoryCache = { loadedAt: Date.now(), history };
+        return history;
+      })
+      .finally(() => {
+        legacyWorkbookHistoryRequest = null;
+      });
+  }
+  return legacyWorkbookHistoryRequest;
 }
 
 function parseJsonCell(value: unknown, errorMessage: string): unknown {
@@ -350,11 +639,16 @@ export async function listCompletedProductionSeparations(): Promise<CompletedPro
       data: row.data,
     }));
   }
-  const rows = await listWorkbookTableRows(separationWorkbookTables.history);
-  return rows
+  const [rows, legacyHistory] = await Promise.all([
+    listWorkbookTableRows(separationWorkbookTables.history),
+    getLegacyWorkbookHistory(),
+  ]);
+  const tableRecords = rows
     .filter((row) => cellText(cellValue(row.values[0], 0)) !== '')
     .map(parseWorkbookHistoryRow)
-    .sort((left, right) => right.finalizedAt.localeCompare(left.finalizedAt));
+  const recordsById = new Map(legacyHistory.separations.map((record) => [record.id, record]));
+  tableRecords.forEach((record) => recordsById.set(record.id, record));
+  return [...recordsById.values()].sort((left, right) => right.finalizedAt.localeCompare(left.finalizedAt));
 }
 
 export async function listProductionEquipmentSwaps(): Promise<ProductionEquipmentSwap[]> {
@@ -362,11 +656,16 @@ export async function listProductionEquipmentSwaps(): Promise<ProductionEquipmen
     const rows = readLocalRows<ProductionEquipmentSwap[]>(LOCAL_SWAPS_KEY, []);
     return [...rows].sort((left, right) => right.swappedOn.localeCompare(left.swappedOn));
   }
-  const rows = await listWorkbookTableRows(separationWorkbookTables.swaps);
-  return rows
+  const [rows, legacyHistory] = await Promise.all([
+    listWorkbookTableRows(separationWorkbookTables.swaps),
+    getLegacyWorkbookHistory(),
+  ]);
+  const tableSwaps = rows
     .filter((row) => cellText(cellValue(row.values[0], 0)) !== '')
     .map(parseWorkbookSwapRow)
-    .sort((left, right) => right.swappedOn.localeCompare(left.swappedOn));
+  const swapsById = new Map(legacyHistory.swaps.map((swap) => [swap.id, swap]));
+  tableSwaps.forEach((swap) => swapsById.set(swap.id, swap));
+  return [...swapsById.values()].sort((left, right) => right.swappedOn.localeCompare(left.swappedOn));
 }
 
 export async function finalizeProductionSeparation(
