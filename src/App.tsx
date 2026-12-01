@@ -21,6 +21,7 @@ import {
   Layers3,
   FileSpreadsheet,
   CheckCircle2,
+  LogOut,
   TrendingUp,
   Clock,
   ExternalLink,
@@ -43,6 +44,7 @@ import { PickupKioskTab } from './components/production/PickupKioskTab';
 import { EQUIPMENT_ITEMS } from './data/initialData';
 import {
   beginSharePointSignIn,
+  beginSharePointSignOut,
   getSharePointAccount,
   isSharePointWorkbookConfigured,
 } from './services/sharePointWorkbook';
@@ -1160,8 +1162,12 @@ export default function App() {
     isSharePointWorkbookConfigured && !isPublicSignatureRoute,
   );
   const [signingInToSharePoint, setSigningInToSharePoint] = useState(false);
+  const [signingOutFromSharePoint, setSigningOutFromSharePoint] = useState(false);
+  const [sharePointUsername, setSharePointUsername] = useState('');
   const [sharePointLoginError, setSharePointLoginError] = useState('');
+  const [sharePointLogoutError, setSharePointLogoutError] = useState('');
   const signingInRef = useRef(false);
+  const signingOutRef = useRef(false);
   const kioskUnlockClicks = useRef(0);
   const kioskUnlockTimeout = useRef<number | null>(null);
   // Secondary tab for Posicao de Estoque
@@ -1213,6 +1219,22 @@ export default function App() {
     }
   }
 
+  async function handleSharePointSignOut() {
+    if (signingOutRef.current) return;
+    signingOutRef.current = true;
+    setSigningOutFromSharePoint(true);
+    setSharePointLogoutError('');
+    try {
+      await beginSharePointSignOut();
+    } catch (error) {
+      console.error('Falha ao sair da conta Microsoft:', error);
+      setSharePointLogoutError(sharePointLoginErrorMessage(error));
+    } finally {
+      signingOutRef.current = false;
+      setSigningOutFromSharePoint(false);
+    }
+  }
+
   useEffect(() => {
     if (!isSharePointWorkbookConfigured || isPublicSignatureRoute) {
       setCheckingSharePointSession(false);
@@ -1226,6 +1248,7 @@ export default function App() {
       .then((account) => {
         if (!active) return;
         setSharePointSessionReady(Boolean(account));
+        setSharePointUsername(account?.name || account?.username || '');
         if (account) setSharePointLoginError('');
       })
       .catch((error) => {
@@ -1409,6 +1432,29 @@ export default function App() {
             <span>Produção e Logística</span>
             <ChevronRight className="h-3 w-3 text-gray-300" />
             <span className="font-semibold text-slate-800">{getBreadcrumb()}</span>
+            {isSharePointWorkbookConfigured && sharePointSessionReady && !isPickupKiosk && (
+              <>
+                {sharePointUsername && (
+                  <span className="ml-3 max-w-48 truncate text-slate-500" title={sharePointUsername}>
+                    {sharePointUsername}
+                  </span>
+                )}
+                <button
+                  type="button"
+                  disabled={signingOutFromSharePoint}
+                  onClick={() => void handleSharePointSignOut()}
+                  className="ml-2 inline-flex items-center gap-1 rounded-md px-2 py-1 text-slate-600 hover:bg-gray-100 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  <LogOut className="h-3.5 w-3.5" />
+                  {signingOutFromSharePoint ? 'Saindo...' : 'Deslogar'}
+                </button>
+                {sharePointLogoutError && (
+                  <span role="alert" className="max-w-56 truncate text-red-600" title={sharePointLogoutError}>
+                    {sharePointLogoutError}
+                  </span>
+                )}
+              </>
+            )}
           </div>
         </header>
 

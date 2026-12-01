@@ -181,6 +181,13 @@ export async function beginSharePointSignIn(): Promise<void> {
   });
 }
 
+export async function beginSharePointSignOut(): Promise<void> {
+  const application = await getApplication();
+  const account = application.getActiveAccount() ?? application.getAllAccounts()[0];
+  if (!account) throw new Error('Não há uma conta Microsoft conectada para sair.');
+  await application.logoutRedirect({ account });
+}
+
 function getWorkbookPath(): string {
   if (!workbookDriveId || !workbookItemId) {
     throw new Error('A pasta de trabalho do SharePoint ainda não foi localizada.');
