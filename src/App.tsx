@@ -43,6 +43,7 @@ import { PickupKioskTab } from './components/production/PickupKioskTab';
 import { EQUIPMENT_ITEMS } from './data/initialData';
 import {
   beginSharePointSignIn,
+  GraphRequestError,
   isSharePointWorkbookConfigured,
   restoreSharePointWorkbookSession,
 } from './services/sharePointWorkbook';
@@ -1134,6 +1135,9 @@ function getInitialView(): string {
 }
 
 function sharePointLoginErrorMessage(error: unknown): string {
+  if (error instanceof GraphRequestError && error.status === 403) {
+    return 'A Microsoft recusou o acesso à planilha para esta conta. Escolha a conta corporativa que tem permissão de edição no arquivo. Se persistir, peça ao proprietário para compartilhar a planilha com essa conta e confirme o consentimento Files.ReadWrite no app do Entra.';
+  }
   const message = error instanceof Error
     ? error.message
     : typeof error === 'string'
@@ -1304,12 +1308,14 @@ export default function App() {
 
         <header className="absolute left-6 right-6 top-6 z-10 flex items-start justify-between sm:left-10 sm:right-10 sm:top-8">
           <div>
-            <p className="text-3xl font-black tracking-[0.12em] text-white">KIRAS9</p>
+            <p className="text-xl font-black tracking-[0.04em] text-white sm:text-3xl sm:tracking-[0.12em]">
+              Mapeamento de Produção
+            </p>
             <p className="mt-1 text-[9px] uppercase tracking-[0.22em] text-sky-100/65">
               Produção &amp; Logística S&amp;Z
             </p>
           </div>
-          <div className="text-right text-[10px] uppercase tracking-[0.2em] text-sky-100/55">
+          <div className="hidden text-right text-[10px] uppercase tracking-[0.2em] text-sky-100/55 sm:block">
             <p>Acesso corporativo</p>
             <p className="mt-1">Microsoft 365</p>
           </div>
@@ -1356,8 +1362,8 @@ export default function App() {
           </section>
         </div>
 
-        <footer className="absolute bottom-6 left-6 right-6 z-10 flex justify-between border-t border-white/10 pt-3 text-[9px] uppercase tracking-[0.16em] text-sky-100/40 sm:left-10 sm:right-10">
-          <span>KIRAS9</span>
+        <footer className="absolute bottom-6 left-6 right-6 z-10 flex flex-col gap-1 border-t border-white/10 pt-3 text-[9px] uppercase tracking-[0.16em] text-sky-100/40 sm:left-10 sm:right-10 sm:flex-row sm:justify-between">
+          <span>Mapeamento de Produção</span>
           <span>Santos &amp; Zanon · Tecnologia e Rastreamento</span>
         </footer>
       </main>

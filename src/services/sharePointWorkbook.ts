@@ -171,16 +171,11 @@ async function acquireAccessToken(): Promise<AuthenticationResult> {
 
 export async function beginSharePointSignIn(): Promise<void> {
   const application = await getApplication();
-  const account = application.getActiveAccount() ?? application.getAllAccounts()[0];
-  const request = {
+  await application.loginRedirect({
     scopes: [graphScope],
+    prompt: 'select_account',
     redirectStartPage: window.location.href,
-  };
-  if (account) {
-    await application.acquireTokenRedirect({ ...request, account });
-    return;
-  }
-  await application.loginRedirect(request);
+  });
 }
 
 function getWorkbookPath(): string {
