@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { AlertCircle, ChevronDown, ChevronRight, Download, LoaderCircle } from 'lucide-react';
 import { listCompletedProductionSeparations } from '../../services/productionSeparationService';
+import { isSharePointWorkbookConfigured } from '../../services/sharePointWorkbook';
 import type { CompletedProductionSeparation, SeparatedEquipment } from '../../types/productionSeparation';
 import { downloadSeparationHistoryExcel } from '../../utils/productionSeparationExcel';
 
@@ -55,19 +56,30 @@ export function ProductionSeparationHistoryPanel() {
 
   useEffect(() => {
     let active = true;
-    listCompletedProductionSeparations()
-      .then((result) => {
-        if (active) setRecords(result);
-      })
-      .catch((error) => {
-        console.error('Falha ao carregar o histórico de separações:', error);
-        if (active) setErrorMessage(errorText(error));
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
+    let refreshing = false;
+    const refresh = () => {
+      if (refreshing) return;
+      refreshing = true;
+      void listCompletedProductionSeparations()
+        .then((result) => {
+          if (!active) return;
+          setRecords(result);
+          setErrorMessage('');
+        })
+        .catch((error) => {
+          console.error('Falha ao carregar o histórico de separações:', error);
+          if (active) setErrorMessage(errorText(error));
+        })
+        .finally(() => {
+          refreshing = false;
+          if (active) setLoading(false);
+        });
+    };
+    refresh();
+    const interval = isSharePointWorkbookConfigured ? window.setInterval(refresh, 15_000) : undefined;
     return () => {
       active = false;
+      if (interval !== undefined) window.clearInterval(interval);
     };
   }, []);
 

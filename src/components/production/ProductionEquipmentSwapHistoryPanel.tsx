@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { AlertCircle, Download, LoaderCircle } from 'lucide-react';
 import { listProductionEquipmentSwaps } from '../../services/productionSeparationService';
+import { isSharePointWorkbookConfigured } from '../../services/sharePointWorkbook';
 import type { ProductionEquipmentSwap } from '../../types/productionSeparation';
 import { downloadEquipmentSwapHistoryExcel } from '../../utils/productionSeparationExcel';
 
@@ -29,19 +30,30 @@ export function ProductionEquipmentSwapHistoryPanel() {
 
   useEffect(() => {
     let active = true;
-    listProductionEquipmentSwaps()
-      .then((result) => {
-        if (active) setSwaps(result);
-      })
-      .catch((error) => {
-        console.error('Falha ao carregar o histórico de trocas:', error);
-        if (active) setErrorMessage(errorText(error));
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
+    let refreshing = false;
+    const refresh = () => {
+      if (refreshing) return;
+      refreshing = true;
+      void listProductionEquipmentSwaps()
+        .then((result) => {
+          if (!active) return;
+          setSwaps(result);
+          setErrorMessage('');
+        })
+        .catch((error) => {
+          console.error('Falha ao carregar o histórico de trocas:', error);
+          if (active) setErrorMessage(errorText(error));
+        })
+        .finally(() => {
+          refreshing = false;
+          if (active) setLoading(false);
+        });
+    };
+    refresh();
+    const interval = isSharePointWorkbookConfigured ? window.setInterval(refresh, 15_000) : undefined;
     return () => {
       active = false;
+      if (interval !== undefined) window.clearInterval(interval);
     };
   }, []);
 

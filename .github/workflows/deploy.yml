@@ -35,6 +35,9 @@ jobs:
           VITE_SUPABASE_ANON_KEY: ${{ vars.VITE_SUPABASE_ANON_KEY }}
           VITE_SHARED_WMS_URL: ${{ vars.VITE_SHARED_WMS_URL || vars.VITE_SUPABASE_URL }}
           VITE_SHARED_WMS_ANON_KEY: ${{ vars.VITE_SHARED_WMS_ANON_KEY || vars.VITE_SUPABASE_ANON_KEY }}
+          VITE_ENTRA_TENANT_ID: ${{ vars.VITE_ENTRA_TENANT_ID }}
+          VITE_ENTRA_CLIENT_ID: ${{ vars.VITE_ENTRA_CLIENT_ID }}
+          VITE_SHAREPOINT_WORKBOOK_URL: ${{ vars.VITE_SHAREPOINT_WORKBOOK_URL }}
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:

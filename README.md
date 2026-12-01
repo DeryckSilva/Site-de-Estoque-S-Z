@@ -6,6 +6,8 @@ No **Mapeamento de Produção**, qualquer item pode ser removido do quadro e res
 
 A aba **Separação de pedidos** lê a aba `Lançamentos` da planilha de pedidos. Basta informar o número do pedido: o sistema aplica as regras do script do Excel e gera uma linha por unidade. Os campos comuns são editados uma vez e repetidos em todas as linhas; seriais e chips/CCIDs são específicos por unidade e podem ser colados em lote. **Finalizar e arquivar** move a sequência para o histórico compartilhado, com filtros e exportação para Excel. As abas de troca manual registram o valor antigo e o novo Serial ou Chip/CCID sem apagar as separações concluídas.
 
+Separações, histórico e trocas podem usar diretamente o Excel Online em **Automação Do Mapeamento.xlsx**. O site cria as abas `SeparacoesAtuais`, `HistoricoSeparacoes` e `HistoricoTrocas` sem modificar as abas existentes. As alterações são gravadas no SharePoint; a sequência atual é verificada a cada 5 segundos e os históricos a cada 15 segundos. O acesso exige que cada usuário entre com uma conta corporativa autorizada.
+
 ## Desenvolvimento local
 
 Requisitos: Node.js 22 ou superior.
@@ -15,7 +17,7 @@ npm ci
 npm run dev
 ```
 
-Para compartilhar campanhas de retirada entre celulares, configure `VITE_SUPABASE_URL` e `VITE_SUPABASE_ANON_KEY`. Para desenvolvimento local, coloque-as em `.env.local`. O WMS pode usar `VITE_SHARED_WMS_URL` e `VITE_SHARED_WMS_ANON_KEY`; no deploy do GitHub Pages, esses valores usam como fallback as variáveis do QR quando os valores específicos do WMS não estiverem definidos.
+Para compartilhar campanhas de retirada entre celulares, configure `VITE_SUPABASE_URL` e `VITE_SUPABASE_ANON_KEY`. Para desenvolvimento local, coloque-as em `.env.local`. O WMS pode usar `VITE_SHARED_WMS_URL` e `VITE_SHARED_WMS_ANON_KEY`; no deploy do GitHub Pages, esses valores usam como fallback as variáveis do QR quando os valores específicos do WMS não estiverem definidos. Para a separação online, configure também `VITE_ENTRA_TENANT_ID`, `VITE_ENTRA_CLIENT_ID` e `VITE_SHAREPOINT_WORKBOOK_URL`.
 
 ## Publicação permanente no GitHub Pages
 
@@ -24,7 +26,7 @@ O workflow em `.github/workflows/deploy.yml` compila e publica o site automatica
 1. Envie este projeto para um repositório no GitHub.
 2. Crie um projeto Supabase e execute o script correspondente no SQL Editor: `pickup-signatures.sql` para retiradas, ou `schema.sql` para compartilhar também o estoque e as movimentações. Se o projeto já existir, execute novamente o script escolhido para aplicar as funções e tabelas.
 3. Em **Project Settings → API Keys**, copie a Project URL e a **Publishable key** (pública, própria para o navegador). Nunca use a Secret key.
-4. No GitHub, acesse **Settings → Secrets and variables → Actions → Variables** e crie `VITE_SUPABASE_URL` e `VITE_SUPABASE_ANON_KEY` com esses valores.
+4. No GitHub, acesse **Settings → Secrets and variables → Actions → Variables** e crie `VITE_SUPABASE_URL` e `VITE_SUPABASE_ANON_KEY` com esses valores. Para a separação no Excel Online, registre também `VITE_ENTRA_TENANT_ID`, `VITE_ENTRA_CLIENT_ID` e `VITE_SHAREPOINT_WORKBOOK_URL`.
 5. Em **Settings → Pages**, escolha **GitHub Actions** como origem; depois envie as alterações para a branch `main` ou inicie o workflow manualmente pela aba **Actions**.
 6. Acesse o endereço exibido em **Settings → Pages**.
 
@@ -38,7 +40,16 @@ O script `pickup-signatures.sql` também habilita a lista compartilhada de retir
 
 Na aba **Retirada pelo tablet**, a Produção pode localizar uma retirada pendente pelo pedido ou cliente e abrir diretamente a página de conferência e assinatura, sem escanear o QR. Os registros precisam ter sido criados previamente na aba **Assinatura da retirada**; após assinados, deixam de aparecer como pendentes no painel do tablet.
 
-Para habilitar **Separação de pedidos**, execute ou reexecute `supabase/separation-control.sql` no SQL Editor do mesmo projeto Supabase configurado para o WMS e publique o site com as variáveis compartilhadas do WMS. O SQL cria o histórico imutável, o histórico de trocas e o arquivamento transacional da sequência ativa. **Os dados de separação e troca são públicos, sem login.** Visitantes do site podem consultar os históricos, alterar a sequência ativa e registrar trocas; não use dados restritos ou confidenciais neste controle.
+Para habilitar **Separação de pedidos** no Excel Online:
+
+1. No Microsoft Entra ID, registre um aplicativo de **Single-page application (SPA)** para o tenant da empresa. Cadastre como redirect URI os endereços de desenvolvimento local e do GitHub Pages.
+2. Adicione a permissão delegada do Microsoft Graph `Files.ReadWrite` e obtenha o consentimento exigido pela política da empresa. Não crie nem publique um client secret: o site usa login Microsoft delegado.
+3. Configure `VITE_ENTRA_TENANT_ID`, `VITE_ENTRA_CLIENT_ID` e `VITE_SHAREPOINT_WORKBOOK_URL` no `.env.local` para desenvolvimento e nas **Actions Variables** do GitHub para publicação. O endereço da planilha é incluído no bundle do site; mantenha o compartilhamento do arquivo restrito à organização e conceda acesso de edição somente às pessoas autorizadas.
+4. Publique o site. Na aba **Separação de pedidos**, cada usuário seleciona **Conectar ao Excel Online**. Na primeira conexão, o site cria as três abas e tabelas de dados acima.
+
+O Excel Online não tem notificações em tempo real via Graph neste fluxo; o site sincroniza periodicamente a sequência atual e os históricos. O Supabase continua sendo usado pelas outras áreas que já dependem dele (como WMS e assinaturas), mas não é usado para separações, histórico ou trocas quando a integração Excel está configurada. Sem essas variáveis, a separação funciona apenas no armazenamento local do navegador.
+
+Registros de separação ou troca que já existam no Supabase ou no armazenamento local não são copiados automaticamente para o Excel. Exporte/guarde esses dados antes da troca de base se precisar preservá-los na nova planilha.
 
 ### Impressão direta de etiquetas Zebra
 

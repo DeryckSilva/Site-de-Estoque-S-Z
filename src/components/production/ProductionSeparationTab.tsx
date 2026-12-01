@@ -1,13 +1,16 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { AlertCircle, Archive, ClipboardList, LoaderCircle, Search, Save } from 'lucide-react';
-import { sharedWmsClient } from '../../services/sharedWmsStore';
+import { AlertCircle, Archive, ClipboardList, FileSpreadsheet, LoaderCircle, LogIn, Search, Save } from 'lucide-react';
 import {
   createProductionSeparation,
   finalizeProductionSeparation,
   listProductionSeparations,
-  parseRealtimeProductionSeparation,
   saveProductionSeparation,
 } from '../../services/productionSeparationService';
+import {
+  connectSharePointWorkbook,
+  getSharePointAccount,
+  isSharePointWorkbookConfigured,
+} from '../../services/sharePointWorkbook';
 import type {
   ProductionSeparationRecord,
   SeparatedEquipment,
@@ -62,7 +65,12 @@ function isDistinctFieldKey(key: keyof Omit<ProductionSeparationRow, 'id'>): key
 }
 
 function getErrorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : 'Não foi possível concluir a operação.';
+  if (error instanceof Error) return error.message;
+  if (typeof error === 'object' && error && 'message' in error && typeof (error as { message?: unknown }).message === 'string') {
+    return (error as { message: string }).message;
+  }
+  if (typeof error === 'string' && error.trim()) return error;
+  return 'Não foi possível concluir a operação.';
 }
 
 function localDate(): string {
@@ -165,7 +173,9 @@ export function ProductionSeparationTab() {
   const [sharedRecord, setSharedRecord] = useState<SharedProductionSeparation | null>(null);
   const [generating, setGenerating] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [loadingCurrentSequence, setLoadingCurrentSequence] = useState(Boolean(sharedWmsClient));
+  const [loadingCurrentSequence, setLoadingCurrentSequence] = useState(isSharePointWorkbookConfigured);
+  const [isConnecting, setIsConnecting] = useState(false);
+  const [connectedUser, setConnectedUser] = useState('');
   const [isDirty, setIsDirty] = useState(false);
   const [serialBatch, setSerialBatch] = useState('');
   const [ccidBatch, setCcidBatch] = useState('');
@@ -175,101 +185,157 @@ export function ProductionSeparationTab() {
   const [notice, setNotice] = useState('');
   const isDirtyRef = useRef(false);
   const isSavingRef = useRef(false);
+  const sharedRecordRef = useRef<SharedProductionSeparation | null>(null);
 
   function markDirty(value: boolean) {
     isDirtyRef.current = value;
     setIsDirty(value);
   }
 
-  useEffect(() => {
-    const client = sharedWmsClient;
-    if (!client) {
-      setNotice('A sequência pode ser gerada e editada, mas o compartilhamento não está configurado neste site.');
+  async function refreshCurrentSequence() {
+    const records = await listProductionSeparations();
+    const incoming = records.find((record) => record.id === CURRENT_SEQUENCE_ID) || null;
+    const previous = sharedRecordRef.current;
+    if (isSavingRef.current) return;
+    if (isDirtyRef.current) {
+      const currentChanged = (previous === null) !== (incoming === null) ||
+        Boolean(previous && incoming && (
+          incoming.revision !== previous.revision || incoming.updatedAt !== previous.updatedAt
+        ));
+      if (currentChanged) {
+        setErrorMessage('A sequência foi alterada por outra pessoa. Atualize antes de salvar suas alterações.');
+      }
       return;
     }
 
+    sharedRecordRef.current = incoming;
+    setSharedRecord(incoming);
+    if (incoming) {
+      setSequence(fromRecord(incoming));
+      setOrderNumber(incoming.orderNumber);
+      if (previous && incoming.updatedAt !== previous.updatedAt) {
+        setNotice('Sequência atualizada por outra pessoa na planilha compartilhada.');
+      }
+    } else if (!isDirtyRef.current) {
+      setSequence(null);
+      setOrderNumber('');
+    }
+    setLoadingCurrentSequence(false);
+  }
+
+  useEffect(() => {
     let active = true;
-    const channel = client
-      .channel('production-separation-current')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'production_separations' }, (payload) => {
-        if (payload.eventType === 'DELETE') {
-          const deletedId = (payload.old as { id?: unknown }).id;
-          if (deletedId === CURRENT_SEQUENCE_ID && active) {
-            setSharedRecord(null);
-            if (!isDirtyRef.current) setSequence(null);
-          }
-          return;
-        }
-
+    const initialize = async () => {
+      if (!isSharePointWorkbookConfigured) {
+        setNotice('Modo local: os dados ficam apenas neste navegador. Configure o acesso ao Excel Online para compartilhar com a equipe.');
         try {
-          const incoming = parseRealtimeProductionSeparation(payload.new);
-          if (incoming.id !== CURRENT_SEQUENCE_ID || !active) return;
-          if (isDirtyRef.current && !isSavingRef.current) {
-            setErrorMessage('A sequência foi alterada por outro usuário. Atualize antes de salvar suas alterações.');
-            return;
-          }
-          if (isSavingRef.current) return;
-          setSharedRecord(incoming);
-          setSequence(fromRecord(incoming));
-          setNotice('Sequência atualizada por outro usuário.');
+          await refreshCurrentSequence();
         } catch (error) {
-          console.error('O Supabase enviou uma sequência de separação inválida:', error);
-          if (active) setErrorMessage('O Supabase enviou uma sequência inválida. Atualize a página.');
+          console.error('Falha ao carregar a sequência local:', error);
+          if (active) setErrorMessage(getErrorMessage(error));
+        } finally {
+          if (active) setLoadingCurrentSequence(false);
         }
-      })
-      .subscribe();
-
-    listProductionSeparations()
-      .then((records) => {
+        return;
+      }
+      try {
+        const account = await getSharePointAccount();
         if (!active) return;
-        const current = records.find((record) => record.id === CURRENT_SEQUENCE_ID) || null;
-        setSharedRecord(current);
-        if (current) {
-          setSequence(fromRecord(current));
-          setOrderNumber(current.orderNumber);
+        if (account) {
+          setConnectedUser(account.name || account.username);
+        } else {
+          setNotice('Conecte-se com sua conta Microsoft para carregar e compartilhar as separações pela planilha.');
+          setLoadingCurrentSequence(false);
         }
-      })
-      .catch((error) => {
-        console.error('Falha ao carregar a sequência compartilhada:', error);
-        if (active) setErrorMessage(`Não foi possível carregar a sequência compartilhada. ${getErrorMessage(error)}`);
-      })
-      .finally(() => {
-        if (active) setLoadingCurrentSequence(false);
-      });
-
+      } catch (error) {
+        console.error('Falha ao inicializar o acesso ao Excel Online:', error);
+        if (active) {
+          setErrorMessage(getErrorMessage(error));
+          setLoadingCurrentSequence(false);
+        }
+      }
+    };
+    void initialize();
     return () => {
       active = false;
-      void client.removeChannel(channel);
     };
   }, []);
 
-  async function persistSequence(candidate: ProductionSeparationSequence): Promise<SharedProductionSeparation | null> {
-    if (!sharedWmsClient) {
-      setNotice('Alterações disponíveis apenas nesta tela: o compartilhamento não está configurado.');
-      markDirty(true);
-      return null;
-    }
+  useEffect(() => {
+    sharedRecordRef.current = sharedRecord;
+  }, [sharedRecord]);
 
+  useEffect(() => {
+    if (!isSharePointWorkbookConfigured || !connectedUser) return;
+    let active = true;
+    let refreshing = false;
+    const refresh = () => {
+      if (refreshing) return;
+      refreshing = true;
+      void refreshCurrentSequence().catch((error) => {
+        console.error('Falha ao atualizar a sequência da planilha:', error);
+        if (active) setErrorMessage(`Não foi possível atualizar a planilha. ${getErrorMessage(error)}`);
+      }).finally(() => {
+        refreshing = false;
+      });
+    };
+    refresh();
+    const interval = window.setInterval(refresh, 5_000);
+    return () => {
+      active = false;
+      window.clearInterval(interval);
+    };
+  }, [connectedUser]);
+
+  async function handleConnect() {
+    setIsConnecting(true);
+    setErrorMessage('');
+    try {
+      const account = await connectSharePointWorkbook();
+      setConnectedUser(account.name || account.username);
+      setNotice('Conectado ao Excel Online. A sequência, o histórico e as trocas serão salvos na planilha.');
+      await refreshCurrentSequence();
+    } catch (error) {
+      console.error('Falha ao conectar a planilha do SharePoint:', error);
+      setErrorMessage(`Não foi possível conectar ao Excel Online. ${getErrorMessage(error)}`);
+    } finally {
+      setIsConnecting(false);
+    }
+  }
+
+  async function persistSequence(candidate: ProductionSeparationSequence): Promise<SharedProductionSeparation | null> {
     setSaving(true);
     isSavingRef.current = true;
     setErrorMessage('');
     try {
       const record = toRecord(candidate);
-      const saved = sharedRecord?.id === CURRENT_SEQUENCE_ID
+
+      const existingRecord = sharedRecord && sharedRecord.id === CURRENT_SEQUENCE_ID
+        ? sharedRecord
+        : (await listProductionSeparations())
+            .find((item) => item.id === CURRENT_SEQUENCE_ID) ?? null;
+
+      const saved = existingRecord
         ? await saveProductionSeparation({
             ...record,
-            revision: sharedRecord.revision,
-            updatedAt: sharedRecord.updatedAt,
+            id: existingRecord.id,
+            revision: existingRecord.revision,
+            updatedAt: existingRecord.updatedAt,
           })
         : await createProductionSeparation(record);
+
       setSharedRecord(saved);
+      sharedRecordRef.current = saved;
       setSequence(fromRecord(saved));
       markDirty(false);
-      setNotice('Sequência salva e compartilhada com a equipe.');
+      setNotice(isSharePointWorkbookConfigured
+        ? 'Sequência salva na planilha do SharePoint e compartilhada com a equipe.'
+        : 'Sequência salva localmente neste navegador; não está compartilhada com a equipe.');
       return saved;
     } catch (error) {
       console.error('Falha ao salvar a sequência compartilhada:', error);
-      setErrorMessage(`A sequência está visível nesta tela, mas não foi salva no compartilhamento. ${getErrorMessage(error)}`);
+      const message = getErrorMessage(error);
+      setErrorMessage(`A sequência está visível nesta tela, mas não foi salva no compartilhamento. ${message}`);
       return null;
     } finally {
       isSavingRef.current = false;
@@ -279,10 +345,6 @@ export function ProductionSeparationTab() {
 
   async function handleFinalize() {
     if (!sequence) return;
-    if (!sharedWmsClient) {
-      setErrorMessage('Configure o Supabase e execute separation-control.sql antes de arquivar separações.');
-      return;
-    }
 
     setFinalizing(true);
     setErrorMessage('');
@@ -294,10 +356,14 @@ export function ProductionSeparationTab() {
       await finalizeProductionSeparation(current);
       setSequence(null);
       setSharedRecord(null);
+      sharedRecordRef.current = null;
       setOrderNumber('');
       setSerialBatch('');
       setCcidBatch('');
       markDirty(false);
+      setNotice(isSharePointWorkbookConfigured
+        ? 'Sequência finalizada e arquivada na planilha do SharePoint.'
+        : 'Sequência finalizada e arquivada neste navegador; não está compartilhada com a equipe.');
       setActiveSection('history');
     } catch (error) {
       console.error('Falha ao finalizar e arquivar a separação:', error);
@@ -318,8 +384,7 @@ export function ProductionSeparationTab() {
       const generated = generateProductionSeparationSequence(ledgerRows, orderNumber);
       setSequence(generated);
       markDirty(true);
-      if (sharedWmsClient) await persistSequence(generated);
-      else setNotice('Sequência gerada nesta tela. Configure o compartilhamento para que a equipe também possa acessá-la.');
+      await persistSequence(generated);
     } catch (error) {
       console.error('Falha ao gerar a sequência de separação:', error);
       setErrorMessage(getErrorMessage(error));
@@ -398,9 +463,9 @@ export function ProductionSeparationTab() {
       };
     });
     markDirty(true);
-    const saveHint = sharedWmsClient
+    const saveHint = isSharePointWorkbookConfigured
       ? 'Salve as alterações para compartilhar.'
-      : 'O compartilhamento não está configurado neste site.';
+      : 'No modo local, as alterações ficam apenas neste navegador.';
     setNotice(`Lote aplicado: ${serials.length} seriais e ${ccids.length} chips/CCIDs. ${saveHint}`);
     setSerialBatch('');
     setCcidBatch('');
@@ -426,6 +491,49 @@ export function ProductionSeparationTab() {
           </button>
         ))}
       </nav>
+
+      <div className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3 ${
+        isSharePointWorkbookConfigured
+          ? 'border-emerald-200 bg-emerald-50'
+          : 'border-amber-200 bg-amber-50'
+      }`}>
+        <div className="flex items-start gap-2">
+          <FileSpreadsheet className={`mt-0.5 h-5 w-5 shrink-0 ${
+            isSharePointWorkbookConfigured ? 'text-emerald-700' : 'text-amber-700'
+          }`} />
+          <div className="text-sm">
+            {isSharePointWorkbookConfigured ? (
+              <>
+                <p className="font-semibold text-slate-900">Base online: planilha do SharePoint</p>
+                <p className="text-slate-600">
+                  {connectedUser
+                    ? `Conectado como ${connectedUser}. Atualização automática a cada 5 segundos.`
+                    : 'Conecte-se com sua conta Microsoft para acessar a planilha.'}
+                </p>
+              </>
+            ) : (
+              <>
+                <p className="font-semibold text-slate-900">Excel Online ainda não configurado</p>
+                <p className="text-slate-600">
+                  Configure VITE_ENTRA_TENANT_ID, VITE_ENTRA_CLIENT_ID e VITE_SHAREPOINT_WORKBOOK_URL na publicação.
+                  Até lá, os dados ficam somente neste navegador.
+                </p>
+              </>
+            )}
+          </div>
+        </div>
+        {isSharePointWorkbookConfigured && (
+          <button
+            type="button"
+            disabled={isConnecting}
+            onClick={() => void handleConnect()}
+            className="inline-flex items-center gap-2 rounded-md bg-emerald-700 px-3 py-2 text-sm font-semibold text-white hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            {isConnecting ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <LogIn className="h-4 w-4" />}
+            {isConnecting ? 'Conectando...' : connectedUser ? 'Reconectar ao Excel Online' : 'Conectar ao Excel Online'}
+          </button>
+        )}
+      </div>
 
       <div className={activeSection === 'current' ? 'space-y-5' : 'hidden'}>
       <header className="flex items-start gap-3">
@@ -489,7 +597,7 @@ export function ProductionSeparationTab() {
               <span className="rounded-full bg-blue-50 px-3 py-1 text-sm font-medium text-blue-800">
                 {sequence.rows.length} {sequence.rows.length === 1 ? 'unidade' : 'unidades'}
               </span>
-              {isDirty && sharedWmsClient && (
+              {isDirty && (
                 <button
                   type="button"
                   disabled={saving || finalizing}
