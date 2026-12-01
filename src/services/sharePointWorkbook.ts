@@ -219,7 +219,9 @@ function getGraphOperation(path: string): string {
   const endpoint = path.startsWith(`${graphBaseUrl}/`)
     ? path.slice(graphBaseUrl.length)
     : path;
-  if (endpoint.startsWith('/shares/')) return 'shares/driveItem';
+  if (endpoint.startsWith('/shares/')) {
+    return endpoint.endsWith('/driveItem') ? 'shares/driveItem' : 'shares';
+  }
   if (endpoint.includes('/workbook/tables/')) return 'workbook/tables';
   if (endpoint.includes('/workbook/tables')) return 'workbook/tables';
   if (endpoint.includes('/workbook/worksheets/')) return 'workbook/worksheets';
@@ -286,9 +288,14 @@ async function graphRequest<T>(
 async function resolveWorkbook(token: string): Promise<void> {
   if (!workbookShareUrl) throw new Error('Configure a URL da pasta de trabalho do SharePoint.');
   const sharingToken = encodeSharingUrl(workbookShareUrl);
+  await graphRequest(
+    `/shares/${sharingToken}`,
+    { headers: { Prefer: 'redeemSharingLink' } },
+    token,
+  );
   const item = await graphRequest<GraphDriveItem>(
     `/shares/${sharingToken}/driveItem`,
-    { headers: { Prefer: 'redeemSharingLink' } },
+    {},
     token,
   );
   const driveId = item.parentReference?.driveId;
