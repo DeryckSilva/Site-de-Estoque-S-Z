@@ -65,12 +65,17 @@ function isDistinctFieldKey(key: keyof Omit<ProductionSeparationRow, 'id'>): key
 }
 
 function getErrorMessage(error: unknown): string {
-  if (error instanceof Error) return error.message;
-  if (typeof error === 'object' && error && 'message' in error && typeof (error as { message?: unknown }).message === 'string') {
-    return (error as { message: string }).message;
+  const message = error instanceof Error
+    ? error.message
+    : typeof error === 'object' && error && 'message' in error && typeof error.message === 'string'
+      ? error.message
+      : typeof error === 'string' && error.trim()
+        ? error
+        : 'Não foi possível concluir a operação.';
+  if (message.includes('interaction_in_progress')) {
+    return 'Já existe um login Microsoft em andamento. Feche outras janelas de login e atualize a página para tentar novamente.';
   }
-  if (typeof error === 'string' && error.trim()) return error;
-  return 'Não foi possível concluir a operação.';
+  return message;
 }
 
 function localDate(): string {
@@ -185,6 +190,7 @@ export function ProductionSeparationTab() {
   const [notice, setNotice] = useState('');
   const isDirtyRef = useRef(false);
   const isSavingRef = useRef(false);
+  const isConnectingRef = useRef(false);
   const sharedRecordRef = useRef<SharedProductionSeparation | null>(null);
 
   function markDirty(value: boolean) {
@@ -288,6 +294,8 @@ export function ProductionSeparationTab() {
   }, [connectedUser]);
 
   async function handleConnect() {
+    if (isConnectingRef.current) return;
+    isConnectingRef.current = true;
     setIsConnecting(true);
     setErrorMessage('');
     try {
@@ -299,6 +307,7 @@ export function ProductionSeparationTab() {
       console.error('Falha ao conectar a planilha do SharePoint:', error);
       setErrorMessage(`Não foi possível conectar ao Excel Online. ${getErrorMessage(error)}`);
     } finally {
+      isConnectingRef.current = false;
       setIsConnecting(false);
     }
   }

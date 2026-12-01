@@ -41,6 +41,11 @@ import { PickupSignatureTab } from './components/production/PickupSignatureTab';
 import { PickupSignaturePage } from './components/production/PickupSignaturePage';
 import { PickupKioskTab } from './components/production/PickupKioskTab';
 import { EQUIPMENT_ITEMS } from './data/initialData';
+import {
+  connectSharePointWorkbook,
+  isSharePointWorkbookConfigured,
+  restoreSharePointWorkbookSession,
+} from './services/sharePointWorkbook';
 
 // ---------- Mock data (Base do Site) ----------
 
@@ -1128,9 +1133,32 @@ function getInitialView(): string {
   return 'ordens_producao';
 }
 
+function sharePointLoginErrorMessage(error: unknown): string {
+  const message = error instanceof Error
+    ? error.message
+    : typeof error === 'string'
+      ? error
+      : 'Não foi possível conectar à conta Microsoft.';
+  if (message.includes('interaction_in_progress')) {
+    return 'Já existe um login Microsoft em andamento. Feche outras janelas de login e atualize a página para tentar novamente.';
+  }
+  return message;
+}
+
 export default function App() {
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [currentView, setCurrentView] = useState<string>(getInitialView);
+  const isPublicSignatureRoute = new URLSearchParams(window.location.search).get('view') === 'assinatura';
+  const [sharePointUser, setSharePointUser] = useState('');
+  const [sharePointSessionReady, setSharePointSessionReady] = useState(
+    !isSharePointWorkbookConfigured || isPublicSignatureRoute,
+  );
+  const [checkingSharePointSession, setCheckingSharePointSession] = useState(
+    isSharePointWorkbookConfigured && !isPublicSignatureRoute,
+  );
+  const [signingInToSharePoint, setSigningInToSharePoint] = useState(false);
+  const [sharePointLoginError, setSharePointLoginError] = useState('');
+  const signingInRef = useRef(false);
   const kioskUnlockClicks = useRef(0);
   const kioskUnlockTimeout = useRef<number | null>(null);
   // Secondary tab for Posicao de Estoque
@@ -1164,6 +1192,60 @@ export default function App() {
       kioskUnlockClicks.current = 0;
     }, 2000);
   };
+
+  async function handleSharePointSignIn() {
+    if (signingInRef.current) return;
+    signingInRef.current = true;
+    setSigningInToSharePoint(true);
+    setSharePointLoginError('');
+    try {
+      const account = await connectSharePointWorkbook();
+      setSharePointUser(account.name || account.username);
+      setSharePointSessionReady(true);
+    } catch (error) {
+      console.error('Falha ao conectar a conta Microsoft:', error);
+      setSharePointLoginError(sharePointLoginErrorMessage(error));
+    } finally {
+      signingInRef.current = false;
+      setSigningInToSharePoint(false);
+    }
+  }
+
+  useEffect(() => {
+    if (!isSharePointWorkbookConfigured || isPublicSignatureRoute) {
+      setCheckingSharePointSession(false);
+      setSharePointSessionReady(true);
+      return;
+    }
+
+    let active = true;
+    setCheckingSharePointSession(true);
+    void restoreSharePointWorkbookSession()
+      .then((account) => {
+        if (!active) return;
+        if (account) {
+          setSharePointUser(account.name || account.username);
+          setSharePointSessionReady(true);
+          setSharePointLoginError('');
+        } else {
+          setSharePointSessionReady(false);
+        }
+      })
+      .catch((error) => {
+        console.error('Falha ao restaurar a sessão Microsoft:', error);
+        if (active) {
+          setSharePointSessionReady(false);
+          setSharePointLoginError(sharePointLoginErrorMessage(error));
+        }
+      })
+      .finally(() => {
+        if (active) setCheckingSharePointSession(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [isPublicSignatureRoute]);
 
   useEffect(() => {
     const restoreViewFromUrl = () => {
@@ -1209,6 +1291,62 @@ export default function App() {
 
   if (new URLSearchParams(window.location.search).get('view') === 'assinatura') {
     return <PickupSignaturePage />;
+  }
+
+  if (isSharePointWorkbookConfigured && !sharePointSessionReady) {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-slate-100 p-4">
+        <section className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-8 shadow-lg">
+          <div className="mb-6 flex items-center gap-3">
+            <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-emerald-500 text-white">
+              <Boxes className="h-5 w-5" />
+            </span>
+            <div>
+              <p className="text-sm font-bold text-slate-900">Produção &amp; Logística S&amp;Z</p>
+              <p className="text-xs text-slate-500">Acesso ao SharePoint</p>
+            </div>
+          </div>
+          <h1 className="text-xl font-bold text-slate-900">Entrar com a conta Microsoft</h1>
+          <p className="mt-2 text-sm text-slate-600">
+            Use sua conta corporativa autorizada para conectar a planilha e acessar o sistema.
+          </p>
+          {sharePointUser && (
+            <p className="mt-4 rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800">
+              Sessão de {sharePointUser} restaurada.
+            </p>
+          )}
+          {sharePointLoginError && (
+            <div role="alert" className="mt-4 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+              <p>{sharePointLoginError}</p>
+              {sharePointLoginError.includes('interaction_in_progress') && (
+                <button
+                  type="button"
+                  onClick={() => window.location.reload()}
+                  className="mt-2 font-semibold underline"
+                >
+                  Atualizar a página
+                </button>
+              )}
+            </div>
+          )}
+          <button
+            type="button"
+            disabled={checkingSharePointSession || signingInToSharePoint}
+            onClick={() => void handleSharePointSignIn()}
+            className="mt-6 flex w-full items-center justify-center gap-2 rounded-lg bg-emerald-700 px-4 py-3 text-sm font-semibold text-white hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            {checkingSharePointSession
+              ? 'Verificando sessão...'
+              : signingInToSharePoint
+                ? 'Conectando...'
+                : 'Entrar e conectar ao SharePoint'}
+          </button>
+          <p className="mt-4 text-center text-xs text-slate-500">
+            A sessão fica ativa enquanto esta aba estiver aberta.
+          </p>
+        </section>
+      </main>
+    );
   }
 
   if (currentView === 'mapeamento_ao_vivo') {

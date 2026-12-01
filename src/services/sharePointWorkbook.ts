@@ -31,6 +31,7 @@ const msalConfig: Configuration | undefined = tenantId && clientId
 
 let msalApplication: PublicClientApplication | null = null;
 let msalInitialization: Promise<void> | null = null;
+let interactiveAuthRequest: Promise<AuthenticationResult> | null = null;
 let workbookDriveId: string | null = null;
 let workbookItemId: string | null = null;
 const initializedTables = new Set<string>();
@@ -130,10 +131,25 @@ async function getApplication(): Promise<PublicClientApplication> {
   return msalApplication;
 }
 
+async function runInteractiveRequest(
+  request: () => Promise<AuthenticationResult>,
+): Promise<AuthenticationResult> {
+  if (interactiveAuthRequest) return interactiveAuthRequest;
+  const pendingRequest = request();
+  interactiveAuthRequest = pendingRequest;
+  try {
+    return await pendingRequest;
+  } finally {
+    if (interactiveAuthRequest === pendingRequest) interactiveAuthRequest = null;
+  }
+}
+
 export async function getSharePointAccount(): Promise<AccountInfo | null> {
   if (!msalConfig || !isSharePointWorkbookConfigured) return null;
   const application = await getApplication();
-  return application.getActiveAccount() ?? application.getAllAccounts()[0] ?? null;
+  const account = application.getActiveAccount() ?? application.getAllAccounts()[0] ?? null;
+  if (account) application.setActiveAccount(account);
+  return account;
 }
 
 async function acquireAccessToken(interactive: boolean): Promise<AuthenticationResult> {
@@ -144,7 +160,7 @@ async function acquireAccessToken(interactive: boolean): Promise<AuthenticationR
     if (!interactive) {
       throw new Error('Conecte sua conta Microsoft para acessar a planilha compartilhada.');
     }
-    const login = await application.loginPopup({ scopes: [graphScope] });
+    const login = await runInteractiveRequest(() => application.loginPopup({ scopes: [graphScope] }));
     application.setActiveAccount(login.account);
     return login;
   }
@@ -157,7 +173,9 @@ async function acquireAccessToken(interactive: boolean): Promise<AuthenticationR
     if (!interactive) {
       throw new Error('Sua sessão Microsoft expirou. Conecte novamente para continuar usando a planilha.');
     }
-    const token = await application.acquireTokenPopup({ scopes: [graphScope], account });
+    const token = await runInteractiveRequest(() =>
+      application.acquireTokenPopup({ scopes: [graphScope], account }),
+    );
     application.setActiveAccount(token.account);
     return token;
   }
@@ -351,19 +369,28 @@ async function ensureTable(table: TableDefinition): Promise<void> {
   initializedTables.add(table.name);
 }
 
-export async function connectSharePointWorkbook(): Promise<AccountInfo> {
-  const application = await getApplication();
-  let account = application.getActiveAccount() ?? application.getAllAccounts()[0];
-  if (!account) {
-    const login = await application.loginPopup({ scopes: [graphScope] });
-    account = login.account;
-    application.setActiveAccount(account);
-  }
-  const token = await acquireAccessToken(true);
-  await resolveWorkbook(token.accessToken);
+async function initializeWorkbook(token: string): Promise<void> {
+  await resolveWorkbook(token);
   for (const table of Object.values(separationWorkbookTables)) {
     await ensureTable(table);
   }
+}
+
+export async function restoreSharePointWorkbookSession(): Promise<AccountInfo | null> {
+  const account = await getSharePointAccount();
+  if (!account) return null;
+  const token = await acquireAccessToken(false);
+  await initializeWorkbook(token.accessToken);
+  return account;
+}
+
+export async function connectSharePointWorkbook(): Promise<AccountInfo> {
+  const token = await acquireAccessToken(true);
+  const application = await getApplication();
+  const account = token.account ?? application.getActiveAccount() ?? application.getAllAccounts()[0];
+  if (!account) throw new Error('O login Microsoft não retornou uma conta válida.');
+  application.setActiveAccount(account);
+  await initializeWorkbook(token.accessToken);
   return account;
 }
 
