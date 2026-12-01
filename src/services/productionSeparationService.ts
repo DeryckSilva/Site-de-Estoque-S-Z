@@ -1107,7 +1107,7 @@ export async function createProductionEquipmentSwap(
   const normalized: ProductionEquipmentSwap = {
     id: crypto.randomUUID(),
     orderNumber,
-    clientName: swap.clientName.trim(),
+    clientName: swap.clientName?.trim() ?? '',
     equipmentType: swap.equipmentType.trim(),
     component: swap.component,
     previousValue,

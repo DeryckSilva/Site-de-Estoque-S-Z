@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { AlertCircle, Download, LoaderCircle } from 'lucide-react';
 import { listProductionEquipmentSwaps } from '../../services/productionSeparationService';
 import { isSharePointWorkbookConfigured } from '../../services/sharePointWorkbook';
+import { loadOrderClientLookup, normalizeOrderNumberForLookup } from '../../services/googleSheetOrders';
 import type { ProductionEquipmentSwap } from '../../types/productionSeparation';
 import { downloadEquipmentSwapHistoryExcel } from '../../utils/productionSeparationExcel';
 
@@ -19,6 +20,7 @@ function isComponentFilter(value: string): value is 'all' | 'serial' | 'ccid' {
 
 export function ProductionEquipmentSwapHistoryPanel() {
   const [swaps, setSwaps] = useState<ProductionEquipmentSwap[]>([]);
+  const [clientLookup, setClientLookup] = useState<Map<string, string>>(() => new Map());
   const [orderFilter, setOrderFilter] = useState('');
   const [clientFilter, setClientFilter] = useState('');
   const [componentFilter, setComponentFilter] = useState<'all' | 'serial' | 'ccid'>('all');
@@ -27,6 +29,20 @@ export function ProductionEquipmentSwapHistoryPanel() {
   const [loading, setLoading] = useState(true);
   const [exporting, setExporting] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
+  const [clientLookupError, setClientLookupError] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    void loadOrderClientLookup()
+      .then((lookup) => {
+        if (active) setClientLookup(lookup);
+      })
+      .catch((error) => {
+        console.error('Falha ao carregar os clientes da planilha de envio de listas:', error);
+        if (active) setClientLookupError(`Não foi possível consultar os clientes na planilha de envio de listas. ${errorText(error)}`);
+      });
+    return () => { active = false; };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -60,20 +76,24 @@ export function ProductionEquipmentSwapHistoryPanel() {
   const filteredSwaps = useMemo(() => {
     const orderQuery = normalize(orderFilter);
     const clientQuery = normalize(clientFilter);
-    return swaps.filter((swap) =>
-      (!orderQuery || normalize(swap.orderNumber).includes(orderQuery)) &&
-      (!clientQuery || normalize(swap.clientName).includes(clientQuery)) &&
-      (componentFilter === 'all' || swap.component === componentFilter) &&
-      (!startDate || swap.swappedOn >= startDate) &&
-      (!endDate || swap.swappedOn <= endDate)
-    );
-  }, [swaps, orderFilter, clientFilter, componentFilter, startDate, endDate]);
+    return swaps.filter((swap) => {
+      const clientName = clientLookup.get(normalizeOrderNumberForLookup(swap.orderNumber)) || swap.clientName;
+      return (!orderQuery || normalize(swap.orderNumber).includes(orderQuery)) &&
+        (!clientQuery || normalize(clientName).includes(clientQuery)) &&
+        (componentFilter === 'all' || swap.component === componentFilter) &&
+        (!startDate || swap.swappedOn >= startDate) &&
+        (!endDate || swap.swappedOn <= endDate);
+    });
+  }, [swaps, clientLookup, orderFilter, clientFilter, componentFilter, startDate, endDate]);
 
   async function handleExport() {
     setExporting(true);
     setErrorMessage('');
     try {
-      await downloadEquipmentSwapHistoryExcel(filteredSwaps);
+      await downloadEquipmentSwapHistoryExcel(filteredSwaps.map((swap) => ({
+        ...swap,
+        clientName: clientLookup.get(normalizeOrderNumberForLookup(swap.orderNumber)) || swap.clientName,
+      })));
     } catch (error) {
       console.error('Falha ao exportar o histórico de trocas:', error);
       setErrorMessage(`Não foi possível baixar o Excel. ${errorText(error)}`);
@@ -131,6 +151,12 @@ export function ProductionEquipmentSwapHistoryPanel() {
         <div role="alert" className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">
           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
           <span>{errorMessage}</span>
+        </div>
+      )}
+      {clientLookupError && (
+        <div role="alert" className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+          <span>{clientLookupError}</span>
         </div>
       )}
 

@@ -71,4 +71,6 @@ export interface ProductionEquipmentSwap {
   swappedOn: string;
 }
 
-export type NewProductionEquipmentSwap = Omit<ProductionEquipmentSwap, 'id'>;
+export type NewProductionEquipmentSwap = Omit<ProductionEquipmentSwap, 'id' | 'clientName'> & {
+  clientName?: string;
+};

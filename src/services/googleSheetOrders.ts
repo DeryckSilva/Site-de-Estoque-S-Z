@@ -64,6 +64,37 @@ function normalize(value: string): string {
   return value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '');
 }
 
+export function normalizeOrderNumberForLookup(value: string): string {
+  return normalize(value);
+}
+
+export async function loadOrderClientLookup(): Promise<Map<string, string>> {
+  const response = await fetch(ORDERS_SHEET_URL, { cache: 'no-store' });
+  if (!response.ok) throw new Error(`Planilha de envio de listas indisponível (${response.status})`);
+  const records = splitCsvRecords(await response.text());
+  if (records.length < 2) return new Map();
+
+  const headers = records[0].map(normalize);
+  const orderNumberIndex = headers.findIndex((header) =>
+    ['npedido', 'ndopedido', 'numeropedido', 'numerodopedido', 'pedido', 'pv', 'ordem'].includes(header),
+  );
+  const clientNameIndex = headers.findIndex((header) =>
+    ['cliente', 'nomedocliente', 'razaosocial', 'solicitante'].includes(header),
+  );
+  if (orderNumberIndex < 0 || clientNameIndex < 0) {
+    throw new Error('A planilha de envio de listas não contém as colunas de pedido e cliente.');
+  }
+
+  const lookup = new Map<string, string>();
+  records.slice(1).forEach((row) => {
+    const orderNumber = row[orderNumberIndex]?.trim() ?? '';
+    const clientName = row[clientNameIndex]?.trim() ?? '';
+    const key = normalizeOrderNumberForLookup(orderNumber);
+    if (key && clientName && !lookup.has(key)) lookup.set(key, clientName);
+  });
+  return lookup;
+}
+
 function findValue(row: Record<string, string>, names: string[], fallback = ''): string {
   const key = names.map(normalize).find((name) => row[name] !== undefined);
   return key ? row[key] : fallback;

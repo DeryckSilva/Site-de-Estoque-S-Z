@@ -19,7 +19,6 @@ function isSwapComponent(value: string): value is EquipmentSwapComponent {
 
 export function ProductionEquipmentSwapPanel() {
   const [orderNumber, setOrderNumber] = useState('');
-  const [clientName, setClientName] = useState('');
   const [equipmentType, setEquipmentType] = useState('');
   const [component, setComponent] = useState<EquipmentSwapComponent>('serial');
   const [previousValue, setPreviousValue] = useState('');
@@ -38,7 +37,6 @@ export function ProductionEquipmentSwapPanel() {
     try {
       await createProductionEquipmentSwap({
         orderNumber,
-        clientName,
         equipmentType,
         component,
         previousValue,
@@ -68,7 +66,6 @@ export function ProductionEquipmentSwapPanel() {
       await copyRowsToClipboard(
         [
           'Nº do pedido',
-          'Cliente',
           'Equipamento',
           'Item trocado',
           'Valor antigo',
@@ -78,7 +75,6 @@ export function ProductionEquipmentSwapPanel() {
         ],
         [[
           orderNumber.trim(),
-          clientName.trim(),
           equipmentType.trim(),
           component === 'serial' ? 'Serial' : 'Chip / CCID',
           previousValue.trim(),
@@ -116,10 +112,6 @@ export function ProductionEquipmentSwapPanel() {
         <label className="text-sm font-medium text-slate-700">
           Nº do pedido
           <input required value={orderNumber} onChange={(event) => setOrderNumber(event.target.value)} className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm font-normal" />
-        </label>
-        <label className="text-sm font-medium text-slate-700">
-          Cliente
-          <input value={clientName} onChange={(event) => setClientName(event.target.value)} className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm font-normal" />
         </label>
         <label className="text-sm font-medium text-slate-700">
           Equipamento
