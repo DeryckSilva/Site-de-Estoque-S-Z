@@ -33,6 +33,7 @@ export interface SeparationOrderDetails {
 
 export interface ProductionSeparationRecord {
   id: string;
+  archiveId?: string;
   orderNumber: string;
   clientName: string;
   manual?: boolean;

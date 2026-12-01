@@ -336,7 +336,7 @@ async function ensureWorksheet(sheetName: string): Promise<GraphWorksheet> {
   }
 }
 
-function columnName(index: number): string {
+export function excelColumnName(index: number): string {
   let value = index + 1;
   let result = '';
   while (value > 0) {
@@ -376,7 +376,7 @@ async function ensureTable(table: TableDefinition): Promise<void> {
   }
 
   const worksheet = await ensureWorksheet(table.sheetName);
-  const finalColumn = columnName(table.columns.length - 1);
+  const finalColumn = excelColumnName(table.columns.length - 1);
   const headerRangePath = `${getWorkbookPath()}/worksheets/${encodeURIComponent(worksheet.id)}/range(address='A1:${finalColumn}1')`;
   const headerRange = await graphRequest<GraphRange>(headerRangePath);
   const existingHeaders = headerRange.values?.[0] ?? [];
@@ -497,6 +497,28 @@ export async function listWorkbookWorksheetValues(worksheetName: string): Promis
     `${getWorkbookPath()}/worksheets/${encodeURIComponent(worksheet.id)}/usedRange(valuesOnly=true)`,
   );
   return range.text?.length ? range.text : range.values ?? [];
+}
+
+export async function writeWorkbookWorksheetRanges(
+  worksheetName: string,
+  updates: Array<{ address: string; values: unknown[][] }>,
+): Promise<void> {
+  if (updates.some(({ address }) => !/^[A-Z]+\d+(?::[A-Z]+\d+)?$/i.test(address))) {
+    throw new Error('O endereço do intervalo da planilha é inválido.');
+  }
+  const worksheet = (await listWorksheets()).find((item) => item.name === worksheetName);
+  if (!worksheet) {
+    throw new Error(`A aba ${worksheetName} não foi encontrada na pasta de trabalho.`);
+  }
+  for (const update of updates) {
+    await graphRequest(
+      `${getWorkbookPath()}/worksheets/${encodeURIComponent(worksheet.id)}/range(address='${update.address}')`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ values: update.values }),
+      },
+    );
+  }
 }
 
 export { getRows as listWorkbookTableRows };

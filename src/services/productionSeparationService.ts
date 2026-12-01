@@ -1,11 +1,13 @@
 import {
   appendWorkbookTableRow,
   deleteWorkbookTableRow,
+  excelColumnName,
   isSharePointWorkbookConfigured,
   listWorkbookTableRows,
   listWorkbookWorksheetValues,
   replaceWorkbookTableRow,
   separationWorkbookTables,
+  writeWorkbookWorksheetRanges,
 } from './sharePointWorkbook';
 import type {
   CompletedProductionSeparation,
@@ -24,6 +26,8 @@ const LEGACY_HISTORY_SHEET = 'BD';
 const LEGACY_HISTORY_CACHE_MS = 15_000;
 const MAX_EXCEL_CELL_LENGTH = 32_767;
 const COMPACT_SEPARATION_FORMAT = 'sz-production-separation-v1';
+const LEGACY_SEPARATION_ID_HEADER = 'ID da separação';
+const LEGACY_MANUAL_ID_PREFIX = 'MANUAL:';
 
 type CompactEquipmentRow = [
   string,
@@ -52,6 +56,7 @@ interface LegacyWorkbookHistory {
 
 let legacyWorkbookHistoryCache: { loadedAt: number; history: LegacyWorkbookHistory } | null = null;
 let legacyWorkbookHistoryRequest: Promise<LegacyWorkbookHistory> | null = null;
+let legacyWorkbookHistoryVersion = 0;
 
 function readLocalRows<T>(key: string, fallback: T): T {
   try {
@@ -108,6 +113,7 @@ function isSeparationRecord(value: unknown): value is ProductionSeparationRecord
   const record = value as Partial<ProductionSeparationRecord>;
   const details = record.orderDetails as Partial<SeparationOrderDetails> | undefined;
   return typeof record.id === 'string' &&
+    (record.archiveId === undefined || typeof record.archiveId === 'string') &&
     typeof record.orderNumber === 'string' &&
     typeof record.clientName === 'string' &&
     (record.manual === undefined || typeof record.manual === 'boolean') &&
@@ -204,12 +210,16 @@ function legacyId(kind: string, parts: string[]): string {
   return `bd-${kind}-${encodeURIComponent(parts.join('\u001f'))}`;
 }
 
-function parseLegacyWorkbookHistory(rows: unknown[][]): LegacyWorkbookHistory {
-  const headerRowIndex = rows.findIndex((row) =>
+function findLegacyHeaderRowIndex(rows: unknown[][]): number {
+  return rows.findIndex((row) =>
     ['Pedido', 'Serial Equipamento', 'CCID'].every((name) =>
       row.some((value) => normalizeHeader(value) === normalizeHeader(name)),
     ),
   );
+}
+
+function parseLegacyWorkbookHistory(rows: unknown[][]): LegacyWorkbookHistory {
+  const headerRowIndex = findLegacyHeaderRowIndex(rows);
   if (headerRowIndex < 0) {
     throw new Error('Não encontrei os cabeçalhos esperados na aba BD; não importei os dados.');
   }
@@ -236,11 +246,16 @@ function parseLegacyWorkbookHistory(rows: unknown[][]): LegacyWorkbookHistory {
     swapDate: legacyHeaderIndex(headers, 'Data de Entrega'),
     replacementSerial: legacyHeaderIndex(headers, 'Devolução/Troca'),
     replacementCcid: legacyHeaderIndex(headers, 'Troca de CCID'),
+    separationId: headers.findIndex((value) =>
+      normalizeHeader(value) === normalizeHeader(LEGACY_SEPARATION_ID_HEADER),
+    ),
   };
 
   const separationGroups = new Map<string, {
+    id: string;
     orderNumber: string;
     separationDate: string;
+    manual: boolean;
     equipment: SeparatedEquipment[];
   }>();
   const swaps: ProductionEquipmentSwap[] = [];
@@ -248,7 +263,14 @@ function parseLegacyWorkbookHistory(rows: unknown[][]): LegacyWorkbookHistory {
   for (let rowIndex = headerRowIndex + 1; rowIndex < rows.length; rowIndex += 1) {
     const row = rows[rowIndex] ?? [];
     const value = (columnIndex: number) => cellText(cellValue(row, columnIndex)).trim();
-    const orderNumber = value(columns.orderNumber);
+    const storedOrderNumber = value(columns.orderNumber);
+    const storedSeparationId = columns.separationId >= 0 ? value(columns.separationId) : '';
+    const manualWithoutOrder =
+      !storedOrderNumber && storedSeparationId.startsWith(LEGACY_MANUAL_ID_PREFIX);
+    const separationId = manualWithoutOrder
+      ? storedSeparationId.slice(LEGACY_MANUAL_ID_PREFIX.length)
+      : storedSeparationId;
+    const orderNumber = storedOrderNumber;
     const serialNumber = value(columns.serialNumber);
     const ccid = value(columns.ccid);
     const replacementSerial = value(columns.replacementSerial);
@@ -275,7 +297,7 @@ function parseLegacyWorkbookHistory(rows: unknown[][]): LegacyWorkbookHistory {
       responsible,
     ].some(Boolean);
 
-    if (!orderNumber) {
+    if (!storedOrderNumber && !manualWithoutOrder) {
       if (hasSeparationData || replacementSerial || replacementCcid) {
         throw new Error(`A linha ${rowIndex + 1} da aba BD tem dados, mas não tem número do pedido.`);
       }
@@ -288,10 +310,16 @@ function parseLegacyWorkbookHistory(rows: unknown[][]): LegacyWorkbookHistory {
         rowIndex + 1,
         'Data de entrega à Produção',
       );
-      const groupKey = `${orderNumber}\u001f${separationDate}`;
+      const groupKey = separationId || `${storedOrderNumber}\u001f${separationDate}`;
       let group = separationGroups.get(groupKey);
       if (!group) {
-        group = { orderNumber, separationDate, equipment: [] };
+        group = {
+          id: separationId || legacyId('separation', [storedOrderNumber, separationDate]),
+          orderNumber,
+          separationDate,
+          manual: manualWithoutOrder,
+          equipment: [],
+        };
         separationGroups.set(groupKey, group);
       }
       group.equipment.push({
@@ -376,7 +404,7 @@ function parseLegacyWorkbookHistory(rows: unknown[][]): LegacyWorkbookHistory {
   }
 
   const separations = [...separationGroups.values()].map((group) => {
-    const id = legacyId('separation', [group.orderNumber, group.separationDate]);
+    const id = group.id;
     const equipment = group.equipment.map((item, index) => ({
       ...item,
       id: `${id}-unit-${index + 1}`,
@@ -384,8 +412,10 @@ function parseLegacyWorkbookHistory(rows: unknown[][]): LegacyWorkbookHistory {
     const responsible = equipment.find((item) => item.productionResponsible)?.productionResponsible ?? '';
     const record: ProductionSeparationRecord = {
       id,
+      archiveId: group.id,
       orderNumber: group.orderNumber,
       clientName: '',
+      manual: group.manual,
       orderDetails: {
         requestedQuantity: equipment.length,
         productType: '',
@@ -415,6 +445,144 @@ function parseLegacyWorkbookHistory(rows: unknown[][]): LegacyWorkbookHistory {
   return { separations, swaps };
 }
 
+async function appendLegacySeparation(
+  record: SharedProductionSeparation,
+  separationId: string,
+): Promise<void> {
+  if (!record.equipment.length) {
+    throw new Error('A separação não tem equipamentos para gravar na aba BD.');
+  }
+  const rows = await listWorkbookWorksheetValues(LEGACY_HISTORY_SHEET);
+  const headerRowIndex = findLegacyHeaderRowIndex(rows);
+  if (headerRowIndex < 0) {
+    throw new Error('Não encontrei os cabeçalhos esperados na aba BD; não gravei a separação.');
+  }
+
+  let headers = [...(rows[headerRowIndex] ?? [])];
+  const columns = {
+    orderNumber: legacyHeaderIndex(headers, 'Pedido'),
+    equipmentType: legacyHeaderIndex(headers, 'Tipo Equipamento'),
+    serialNumber: legacyHeaderIndex(headers, 'Serial Equipamento'),
+    ccid: legacyHeaderIndex(headers, 'CCID'),
+    terminalColor: legacyHeaderIndex(headers, 'Cor Termo'),
+    terminalSize: legacyHeaderIndex(headers, 'Tam termo'),
+    terminalDiameter: legacyHeaderIndex(headers, 'Diâmetro'),
+    terminalQuantity: legacyHeaderIndex(headers, 'Qtd. Termo'),
+    batteryType: legacyHeaderIndex(headers, 'Bateria'),
+    kraftBoxType: legacyHeaderIndex(headers, 'Tipo Cx Kraft'),
+    kraftQuantity: legacyHeaderIndex(headers, 'Qtd Kraft'),
+    box3dType: legacyHeaderIndex(headers, 'Tipo Cx 3D'),
+    box3dQuantity: legacyHeaderIndex(headers, 'Qtd. 3D'),
+    magnetType: legacyHeaderIndex(headers, 'Tipo Imã'),
+    magnetQuantity: legacyHeaderIndex(headers, 'Qtd. Imã'),
+    separationDate: legacyHeaderIndex(headers, 'Data de entrega à Produção'),
+    responsible: legacyHeaderIndex(headers, 'Responsável'),
+  };
+  let idColumnIndex = headers.findIndex((value) =>
+    normalizeHeader(value) === normalizeHeader(LEGACY_SEPARATION_ID_HEADER),
+  );
+  const updates: Array<{ address: string; values: unknown[][] }> = [];
+  if (idColumnIndex < 0) {
+    const lastUsedColumnIndex = rows.reduce<number>((lastColumn, row) =>
+      row.reduce<number>((last, value, index) => cellText(value).trim() ? index : last, lastColumn),
+    -1);
+    const lastHeaderIndex = headers.reduce<number>((last, value, index) =>
+      cellText(value).trim() ? index : last,
+    -1);
+    idColumnIndex = Math.max(lastUsedColumnIndex, lastHeaderIndex) + 1;
+    updates.push({
+      address: `${excelColumnName(idColumnIndex)}${headerRowIndex + 1}`,
+      values: [[LEGACY_SEPARATION_ID_HEADER]],
+    });
+    headers[idColumnIndex] = LEGACY_SEPARATION_ID_HEADER;
+  }
+
+  const manualWithoutOrder = !record.orderNumber.trim();
+  const worksheetSeparationId = manualWithoutOrder
+    ? `${LEGACY_MANUAL_ID_PREFIX}${separationId}`
+    : separationId;
+  const existingIdRows = rows
+    .map((row, index) =>
+      cellText(cellValue(row, idColumnIndex)) === worksheetSeparationId ? index : -1,
+    )
+    .filter((index) => index > headerRowIndex);
+  let firstRowNumber = rows.length + 1;
+  if (existingIdRows.length) {
+    const contiguous = existingIdRows.every((rowIndex, index) =>
+      rowIndex === existingIdRows[0] + index,
+    );
+    const isIncompleteAppendAtEnd =
+      existingIdRows.length < record.equipment.length &&
+      existingIdRows[existingIdRows.length - 1] === rows.length - 1;
+    if (
+      !contiguous ||
+      existingIdRows.length > record.equipment.length ||
+      (existingIdRows.length < record.equipment.length && !isIncompleteAppendAtEnd)
+    ) {
+      throw new Error('A aba BD já contém uma gravação parcial desta separação em posições inesperadas. Não acrescentei linhas duplicadas.');
+    }
+    firstRowNumber = existingIdRows[0] + 1;
+  }
+
+  const rowWidth = Math.max(headers.length, idColumnIndex + 1);
+  const orderNumber = record.orderNumber.trim();
+  const outputRows = record.equipment.map((item) => {
+    const row: unknown[] = Array.from({ length: rowWidth }, () => '');
+    row[columns.orderNumber] = orderNumber;
+    row[columns.equipmentType] = item.equipmentType;
+    row[columns.serialNumber] = item.serialNumber;
+    row[columns.ccid] = item.ccid;
+    row[columns.terminalColor] = item.terminalColor;
+    row[columns.terminalSize] = item.terminalSize;
+    row[columns.terminalDiameter] = item.terminalDiameter;
+    row[columns.terminalQuantity] = item.terminalQuantity;
+    row[columns.batteryType] = item.batteryType;
+    row[columns.kraftBoxType] = item.kraftBoxType;
+    row[columns.kraftQuantity] = item.kraftQuantity;
+    row[columns.box3dType] = item.box3dType;
+    row[columns.box3dQuantity] = item.box3dQuantity;
+    row[columns.magnetType] = item.magnetType;
+    row[columns.magnetQuantity] = item.magnetQuantity;
+    row[columns.separationDate] = item.productionDeliveryDate || record.separationDate;
+    row[columns.responsible] =
+      item.productionResponsible || record.deliveryResponsible || record.separatedBy;
+    row[idColumnIndex] = worksheetSeparationId;
+    return row;
+  });
+  const lastRowNumber = firstRowNumber + outputRows.length - 1;
+  const updatedColumns = [
+    idColumnIndex,
+    columns.orderNumber,
+    columns.equipmentType,
+    columns.serialNumber,
+    columns.ccid,
+    columns.terminalColor,
+    columns.terminalSize,
+    columns.terminalDiameter,
+    columns.terminalQuantity,
+    columns.batteryType,
+    columns.kraftBoxType,
+    columns.kraftQuantity,
+    columns.box3dType,
+    columns.box3dQuantity,
+    columns.magnetType,
+    columns.magnetQuantity,
+    columns.separationDate,
+    columns.responsible,
+  ];
+  for (const columnIndex of updatedColumns) {
+    const column = excelColumnName(columnIndex);
+    updates.push({
+      address: `${column}${firstRowNumber}:${column}${lastRowNumber}`,
+      values: outputRows.map((row) => [row[columnIndex]]),
+    });
+  }
+  await writeWorkbookWorksheetRanges(LEGACY_HISTORY_SHEET, updates);
+  legacyWorkbookHistoryVersion += 1;
+  legacyWorkbookHistoryCache = null;
+  legacyWorkbookHistoryRequest = null;
+}
+
 async function getLegacyWorkbookHistory(): Promise<LegacyWorkbookHistory> {
   if (
     legacyWorkbookHistoryCache &&
@@ -423,14 +591,19 @@ async function getLegacyWorkbookHistory(): Promise<LegacyWorkbookHistory> {
     return legacyWorkbookHistoryCache.history;
   }
   if (!legacyWorkbookHistoryRequest) {
+    const requestVersion = legacyWorkbookHistoryVersion;
     legacyWorkbookHistoryRequest = listWorkbookWorksheetValues(LEGACY_HISTORY_SHEET)
       .then(parseLegacyWorkbookHistory)
       .then((history) => {
-        legacyWorkbookHistoryCache = { loadedAt: Date.now(), history };
+        if (requestVersion === legacyWorkbookHistoryVersion) {
+          legacyWorkbookHistoryCache = { loadedAt: Date.now(), history };
+        }
         return history;
       })
       .finally(() => {
-        legacyWorkbookHistoryRequest = null;
+        if (requestVersion === legacyWorkbookHistoryVersion) {
+          legacyWorkbookHistoryRequest = null;
+        }
       });
   }
   return legacyWorkbookHistoryRequest;
@@ -821,8 +994,10 @@ export async function finalizeProductionSeparation(
       Number((history.data as SharedProductionSeparation).revision) === record.revision &&
       (history.data as SharedProductionSeparation).updatedAt === record.updatedAt
     );
-  const historyId = existingHistory?.id ?? crypto.randomUUID();
+  const historyId = existingHistory?.id ?? record.archiveId ??
+    legacyId('archive', [record.id, String(record.revision), record.updatedAt]);
 
+  await appendLegacySeparation(record, historyId);
   if (!existingHistory) {
     await appendWorkbookTableRow(
       separationWorkbookTables.history,
@@ -837,18 +1012,26 @@ export async function createProductionSeparation(
   record: ProductionSeparationRecord,
 ): Promise<SharedProductionSeparation> {
   const updatedAt = new Date().toISOString();
+  const recordWithArchiveId = {
+    ...record,
+    archiveId: record.archiveId ?? crypto.randomUUID(),
+  };
   if (!isSharePointWorkbookConfigured) {
     const nextRow = {
       id: record.id,
       revision: 0,
-      data: record,
+      data: recordWithArchiveId,
       updated_at: updatedAt,
     };
     writeLocalRows(LOCAL_CURRENT_KEY, [nextRow]);
     return parseSharedRecord(nextRow);
   }
 
-  const sharedRecord: SharedProductionSeparation = { ...record, revision: 0, updatedAt };
+  const sharedRecord: SharedProductionSeparation = {
+    ...recordWithArchiveId,
+    revision: 0,
+    updatedAt,
+  };
   const existing = (await listWorkbookTableRows(separationWorkbookTables.current))
     .find((row) => cellText(cellValue(row.values[0], 0)) === record.id);
   if (existing) {
@@ -868,7 +1051,11 @@ export async function saveProductionSeparation(
     const nextRow = {
       id: record.id,
       revision: record.revision + 1,
-      data: record,
+      data: {
+        ...record,
+        archiveId: record.archiveId ??
+          legacyId('archive', [record.id, String(record.revision), record.updatedAt]),
+      },
       updated_at: new Date().toISOString(),
     };
     writeLocalRows(LOCAL_CURRENT_KEY, [nextRow]);
@@ -887,6 +1074,8 @@ export async function saveProductionSeparation(
 
   const saved: SharedProductionSeparation = {
     ...record,
+    archiveId: record.archiveId ?? current.archiveId ??
+      legacyId('archive', [current.id, String(current.revision), current.updatedAt]),
     revision: record.revision + 1,
     updatedAt: new Date().toISOString(),
   };
