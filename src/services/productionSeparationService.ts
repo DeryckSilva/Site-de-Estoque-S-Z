@@ -23,6 +23,27 @@ const LOCAL_SWAPS_KEY = 'kiraso_production_equipment_swaps';
 const LEGACY_HISTORY_SHEET = 'BD';
 const LEGACY_HISTORY_CACHE_MS = 15_000;
 const MAX_EXCEL_CELL_LENGTH = 32_767;
+const COMPACT_SEPARATION_FORMAT = 'sz-production-separation-v1';
+
+type CompactEquipmentRow = [
+  string,
+  string,
+  string,
+  string,
+  string,
+  string,
+  string,
+  number | string,
+  string,
+  string,
+  number | string,
+  string,
+  number | string,
+  string,
+  number | string,
+  string,
+  string,
+];
 
 interface LegacyWorkbookHistory {
   separations: CompletedProductionSeparation[];
@@ -420,7 +441,7 @@ function parseJsonCell(value: unknown, errorMessage: string): unknown {
     throw new Error(errorMessage);
   }
   try {
-    return JSON.parse(value) as unknown;
+    return expandCompactSeparation(JSON.parse(value) as unknown);
   } catch {
     throw new Error(errorMessage);
   }
@@ -432,6 +453,94 @@ function serializeJsonCell(value: unknown): string {
     throw new Error('Os dados desta separação excedem o limite de uma célula do Excel. Reduza a quantidade ou divida a separação.');
   }
   return serialized;
+}
+
+function expandCompactSeparation(value: unknown): unknown {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
+
+  const compact = value as Record<string, unknown>;
+  if (compact.$format !== COMPACT_SEPARATION_FORMAT) return value;
+  if (!Array.isArray(compact.equipment)) {
+    throw new Error('O registro compacto de separação está inválido.');
+  }
+
+  const { $format: _format, equipment, ...metadata } = compact;
+  return {
+    ...metadata,
+    equipment: equipment.map((row): Record<string, unknown> => {
+      if (!Array.isArray(row) || row.length !== 17) {
+        throw new Error('Uma unidade do registro compacto de separação está inválida.');
+      }
+      const [
+        id,
+        equipmentType,
+        serialNumber,
+        ccid,
+        terminalColor,
+        terminalSize,
+        terminalDiameter,
+        terminalQuantity,
+        batteryType,
+        kraftBoxType,
+        kraftQuantity,
+        box3dType,
+        box3dQuantity,
+        magnetType,
+        magnetQuantity,
+        productionDeliveryDate,
+        productionResponsible,
+      ] = row;
+      return {
+        id,
+        equipmentType,
+        serialNumber,
+        ccid,
+        terminalColor,
+        terminalSize,
+        terminalDiameter,
+        terminalQuantity,
+        batteryType,
+        kraftBoxType,
+        kraftQuantity,
+        box3dType,
+        box3dQuantity,
+        magnetType,
+        magnetQuantity,
+        productionDeliveryDate,
+        productionResponsible,
+      };
+    }),
+  };
+}
+
+function serializeCompactSeparation(
+  record: ProductionSeparationRecord | SharedProductionSeparation,
+): string {
+  const { equipment, ...metadata } = record;
+  const compact = {
+    $format: COMPACT_SEPARATION_FORMAT,
+    ...metadata,
+    equipment: equipment.map((item): CompactEquipmentRow => [
+      item.id,
+      item.equipmentType,
+      item.serialNumber,
+      item.ccid,
+      item.terminalColor,
+      item.terminalSize,
+      item.terminalDiameter,
+      item.terminalQuantity,
+      item.batteryType,
+      item.kraftBoxType,
+      item.kraftQuantity,
+      item.box3dType,
+      item.box3dQuantity,
+      item.magnetType,
+      item.magnetQuantity,
+      item.productionDeliveryDate,
+      item.productionResponsible,
+    ]),
+  };
+  return serializeJsonCell(compact);
 }
 
 function parseSharedRecord(value: unknown): SharedProductionSeparation {
@@ -573,7 +682,7 @@ function parseWorkbookSwapRow(row: { values: unknown[][] }): ProductionEquipment
 
 function serializeSeparation(record: SharedProductionSeparation): string {
   const { revision: _revision, updatedAt: _updatedAt, ...data } = record;
-  return serializeJsonCell(data);
+  return serializeCompactSeparation(data);
 }
 
 function workbookCurrentValues(record: SharedProductionSeparation): unknown[] {
@@ -591,7 +700,7 @@ function workbookHistoryValues(record: SharedProductionSeparation, id: string, f
     record.orderNumber,
     record.clientName,
     finalizedAt,
-    serializeJsonCell(record),
+    serializeCompactSeparation(record),
   ];
 }
 
@@ -790,7 +899,7 @@ export async function saveProductionSeparation(
 }
 
 export function parseRealtimeProductionSeparation(value: unknown): SharedProductionSeparation {
-  return parseSharedRecord(value);
+  return parseSharedRecord(expandCompactSeparation(value));
 }
 
 export async function createProductionEquipmentSwap(
