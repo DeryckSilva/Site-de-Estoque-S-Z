@@ -9,6 +9,7 @@ import {
 import {
   beginSharePointSignIn,
   GraphRequestError,
+  getSharePointAccount,
   isSharePointWorkbookConfigured,
   restoreSharePointWorkbookSession,
 } from '../../services/sharePointWorkbook';
@@ -186,6 +187,7 @@ export function ProductionSeparationTab() {
   const [saving, setSaving] = useState(false);
   const [loadingCurrentSequence, setLoadingCurrentSequence] = useState(isSharePointWorkbookConfigured);
   const [isConnecting, setIsConnecting] = useState(false);
+  const [signedInUser, setSignedInUser] = useState('');
   const [connectedUser, setConnectedUser] = useState('');
   const [isDirty, setIsDirty] = useState(false);
   const [serialBatch, setSerialBatch] = useState('');
@@ -251,14 +253,17 @@ export function ProductionSeparationTab() {
         return;
       }
       try {
-        const account = await restoreSharePointWorkbookSession();
+        const account = await getSharePointAccount();
         if (!active) return;
-        if (account) {
-          setConnectedUser(account.name || account.username);
-        } else {
+        if (!account) {
           setNotice('Conecte-se com sua conta Microsoft para carregar e compartilhar as separações pela planilha.');
           setLoadingCurrentSequence(false);
+          return;
         }
+        setSignedInUser(account.name || account.username);
+        const workbookAccount = await restoreSharePointWorkbookSession();
+        if (!active) return;
+        if (workbookAccount) setConnectedUser(workbookAccount.name || workbookAccount.username);
       } catch (error) {
         console.error('Falha ao inicializar o acesso ao Excel Online:', error);
         if (active) {
@@ -305,10 +310,34 @@ export function ProductionSeparationTab() {
     setIsConnecting(true);
     setErrorMessage('');
     try {
-      await beginSharePointSignIn();
+      const account = await getSharePointAccount();
+      if (!account) {
+        await beginSharePointSignIn();
+        return;
+      }
+
+      const userName = account.name || account.username;
+      setSignedInUser(userName);
+      const workbookAccount = await restoreSharePointWorkbookSession();
+      if (!workbookAccount) {
+        throw new Error('A conta Microsoft está conectada, mas a planilha não foi localizada.');
+      }
+      const workbookUser = workbookAccount.name || workbookAccount.username;
+      setConnectedUser(workbookUser);
+      if (connectedUser === workbookUser) await refreshCurrentSequence();
     } catch (error) {
       console.error('Falha ao conectar a planilha do SharePoint:', error);
-      setErrorMessage(`Não foi possível conectar ao Excel Online. ${getErrorMessage(error)}`);
+      if (error instanceof Error && error.message.includes('precisa ser renovada')) {
+        try {
+          await beginSharePointSignIn();
+          return;
+        } catch (signInError) {
+          console.error('Falha ao renovar a sessão Microsoft:', signInError);
+          setErrorMessage(`Não foi possível entrar novamente na Microsoft. ${getErrorMessage(signInError)}`);
+        }
+      } else {
+        setErrorMessage(getErrorMessage(error));
+      }
     } finally {
       isConnectingRef.current = false;
       setIsConnecting(false);
@@ -520,7 +549,9 @@ export function ProductionSeparationTab() {
                 <p className="text-slate-600">
                   {connectedUser
                     ? `Conectado como ${connectedUser}. Atualização automática a cada 5 segundos.`
-                    : 'Conecte-se com sua conta Microsoft para acessar a planilha.'}
+                    : signedInUser
+                      ? `Conta Microsoft: ${signedInUser}. Acesso à planilha pendente.`
+                      : 'Conecte-se com sua conta Microsoft para acessar a planilha.'}
                 </p>
               </>
             ) : (
@@ -542,7 +573,13 @@ export function ProductionSeparationTab() {
             className="inline-flex items-center gap-2 rounded-md bg-emerald-700 px-3 py-2 text-sm font-semibold text-white hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-60"
           >
             {isConnecting ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <LogIn className="h-4 w-4" />}
-            {isConnecting ? 'Conectando...' : connectedUser ? 'Reconectar ao Excel Online' : 'Conectar ao Excel Online'}
+            {isConnecting
+              ? 'Conectando...'
+              : connectedUser
+                ? 'Reconectar ao Excel Online'
+                : signedInUser
+                  ? 'Tentar conexão novamente'
+                  : 'Conectar ao Excel Online'}
           </button>
         )}
       </div>
