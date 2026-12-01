@@ -295,11 +295,6 @@ async function graphRequest<T>(
 async function resolveWorkbook(token: string): Promise<void> {
   if (!workbookShareUrl) throw new Error('Configure a URL da pasta de trabalho do SharePoint.');
   const sharingToken = encodeSharingUrl(workbookShareUrl);
-  await graphRequest(
-    `/shares/${sharingToken}`,
-    { headers: { Prefer: 'redeemSharingLink' } },
-    token,
-  );
   const item = await graphRequest<GraphDriveItem>(
     `/shares/${sharingToken}/driveItem`,
     {},
