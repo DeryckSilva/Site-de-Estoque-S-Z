@@ -243,7 +243,7 @@ async function resolveWorkbook(token: string): Promise<void> {
   const sharingToken = encodeSharingUrl(workbookShareUrl);
   const item = await graphRequest<GraphDriveItem>(
     `/shares/${sharingToken}/driveItem`,
-    { headers: { Prefer: 'redeemSharingLinkIfNecessary' } },
+    { headers: { Prefer: 'redeemSharingLink' } },
     token,
   );
   const driveId = item.parentReference?.driveId;
