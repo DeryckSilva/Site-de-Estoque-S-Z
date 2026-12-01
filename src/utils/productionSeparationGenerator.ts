@@ -22,6 +22,7 @@ export interface ProductionSeparationRow {
 export interface ProductionSeparationSequence {
   orderNumber: string;
   clientName: string;
+  manual?: boolean;
   rows: ProductionSeparationRow[];
 }
 
@@ -40,6 +41,7 @@ export function generateProductionSeparationSequence(
   ledgerRows: string[][],
   orderNumberInput: string,
   responsible = '',
+  requestedQuantityOverride?: number,
 ): ProductionSeparationSequence {
   const orderNumber = orderNumberInput.trim();
   if (!orderNumber) throw new Error('Informe o número do pedido.');
@@ -49,7 +51,7 @@ export function generateProductionSeparationSequence(
 
   const generation = cell(orderRow, 19);
   const model = cell(orderRow, 20);
-  const requestedQuantity = Number(orderRow[28] ?? 0);
+  const requestedQuantity = requestedQuantityOverride ?? Number(orderRow[28] ?? 0);
   if (!Number.isFinite(requestedQuantity) || requestedQuantity <= 0) {
     throw new Error(`O pedido ${orderNumber} não possui uma quantidade válida para gerar.`);
   }
@@ -158,5 +160,44 @@ export function generateProductionSeparationSequence(
     orderNumber,
     clientName: cell(orderRow, 9).trim(),
     rows,
+  };
+}
+
+export function generateManualProductionSeparationSequence(
+  quantityInput: number,
+): ProductionSeparationSequence {
+  if (!Number.isInteger(quantityInput) || quantityInput <= 0) {
+    throw new Error('Informe uma quantidade inteira de equipamentos maior que zero.');
+  }
+  if (quantityInput > MAX_SEQUENCE_ROWS) {
+    throw new Error(`A quantidade excede o limite de ${MAX_SEQUENCE_ROWS} linhas.`);
+  }
+
+  const sequenceId = crypto.randomUUID();
+  const deliveryDate = todayAsBrazilianDate();
+  return {
+    orderNumber: '',
+    clientName: '',
+    manual: true,
+    rows: Array.from({ length: quantityInput }, (_, index) => ({
+      id: `${sequenceId}-${index + 1}`,
+      orderNumber: '',
+      equipmentType: '',
+      serialNumber: '',
+      ccid: '',
+      terminalColor: '',
+      terminalSize: '',
+      terminalDiameter: '',
+      terminalQuantity: '',
+      battery: '',
+      kraftBoxType: '',
+      kraftQuantity: '',
+      box3dType: '',
+      box3dQuantity: '',
+      magnetType: '',
+      magnetQuantity: '',
+      deliveryDate,
+      responsible: '',
+    })),
   };
 }

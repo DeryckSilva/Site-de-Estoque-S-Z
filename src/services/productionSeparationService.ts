@@ -89,6 +89,7 @@ function isSeparationRecord(value: unknown): value is ProductionSeparationRecord
   return typeof record.id === 'string' &&
     typeof record.orderNumber === 'string' &&
     typeof record.clientName === 'string' &&
+    (record.manual === undefined || typeof record.manual === 'boolean') &&
     (details === undefined || (
       typeof details === 'object' &&
       details !== null &&

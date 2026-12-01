@@ -35,6 +35,7 @@ export interface ProductionSeparationRecord {
   id: string;
   orderNumber: string;
   clientName: string;
+  manual?: boolean;
   orderDetails?: SeparationOrderDetails;
   separatedBy: string;
   deliveryResponsible: string;

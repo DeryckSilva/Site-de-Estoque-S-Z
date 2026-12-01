@@ -3,6 +3,7 @@ import { AlertCircle, Archive, ClipboardList, Copy, FileSpreadsheet, LoaderCircl
 import {
   createProductionSeparation,
   finalizeProductionSeparation,
+  listCompletedProductionSeparations,
   listProductionSeparations,
   saveProductionSeparation,
 } from '../../services/productionSeparationService';
@@ -18,8 +19,11 @@ import type {
   SeparatedEquipment,
   SharedProductionSeparation,
 } from '../../types/productionSeparation';
+import type { ProductionOrder } from '../../types/production';
+import { readPanelProductionOrders } from '../../services/productionOrdersService';
 import { loadOrderLedgerRows } from '../../services/googleSheetOrders';
 import {
+  generateManualProductionSeparationSequence,
   generateProductionSeparationSequence,
   type ProductionSeparationRow,
   type ProductionSeparationSequence,
@@ -30,6 +34,7 @@ import { ProductionEquipmentSwapPanel } from './ProductionEquipmentSwapPanel';
 import { ProductionEquipmentSwapHistoryPanel } from './ProductionEquipmentSwapHistoryPanel';
 
 const CURRENT_SEQUENCE_ID = '00000000-0000-4000-8000-000000000001';
+const MANUAL_MODE_VALUE = '__manual_separation__';
 type SeparationSection = 'current' | 'history' | 'swap' | 'swapHistory';
 
 const SECTIONS: Array<{ id: SeparationSection; label: string }> = [
@@ -91,6 +96,10 @@ function localDate(): string {
   return new Date(now.getTime() - now.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
 }
 
+function normalizeOrderNumber(value: string): string {
+  return value.trim().toLocaleLowerCase('pt-BR');
+}
+
 function parseBatchLines(value: string): string[] {
   const lines = value.replace(/\r/g, '').split('\n').map((line) => line.trim());
   while (lines.length && lines[lines.length - 1] === '') lines.pop();
@@ -134,6 +143,7 @@ function toRecord(sequence: ProductionSeparationSequence): ProductionSeparationR
     id: CURRENT_SEQUENCE_ID,
     orderNumber: sequence.orderNumber,
     clientName: sequence.clientName,
+    manual: sequence.manual,
     orderDetails: {
       requestedQuantity: sequence.rows.length,
       productType: '',
@@ -157,6 +167,7 @@ function fromRecord(record: ProductionSeparationRecord): ProductionSeparationSeq
   return {
     orderNumber: record.orderNumber,
     clientName: record.clientName,
+    manual: record.manual,
     rows: record.equipment.map((item) => ({
       id: item.id,
       orderNumber: record.orderNumber,
@@ -182,6 +193,11 @@ function fromRecord(record: ProductionSeparationRecord): ProductionSeparationSeq
 
 export function ProductionSeparationTab() {
   const [orderNumber, setOrderNumber] = useState('');
+  const [separationMode, setSeparationMode] = useState<'order' | 'manual'>('order');
+  const [manualQuantity, setManualQuantity] = useState(1);
+  const [panelOrders, setPanelOrders] = useState<ProductionOrder[]>(readPanelProductionOrders);
+  const [completedOrderNumbers, setCompletedOrderNumbers] = useState<Set<string>>(() => new Set());
+  const [completedOrdersLoaded, setCompletedOrdersLoaded] = useState(false);
   const [sequence, setSequence] = useState<ProductionSeparationSequence | null>(null);
   const [sharedRecord, setSharedRecord] = useState<SharedProductionSeparation | null>(null);
   const [generating, setGenerating] = useState(false);
@@ -228,12 +244,14 @@ export function ProductionSeparationTab() {
     if (incoming) {
       setSequence(fromRecord(incoming));
       setOrderNumber(incoming.orderNumber);
+      setSeparationMode(incoming.manual ? 'manual' : 'order');
       if (previous && incoming.updatedAt !== previous.updatedAt) {
         setNotice('Sequência atualizada por outra pessoa na planilha compartilhada.');
       }
     } else if (!isDirtyRef.current) {
       setSequence(null);
       setOrderNumber('');
+      setSeparationMode('order');
     }
     setLoadingCurrentSequence(false);
   }
@@ -278,6 +296,48 @@ export function ProductionSeparationTab() {
       active = false;
     };
   }, []);
+
+  useEffect(() => {
+    const refreshOrders = () => setPanelOrders(readPanelProductionOrders());
+    refreshOrders();
+    const interval = window.setInterval(refreshOrders, 5_000);
+    window.addEventListener('kiraso_orders_sync', refreshOrders);
+    window.addEventListener('kiraso_mapping_state_sync', refreshOrders);
+    window.addEventListener('storage', refreshOrders);
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener('kiraso_orders_sync', refreshOrders);
+      window.removeEventListener('kiraso_mapping_state_sync', refreshOrders);
+      window.removeEventListener('storage', refreshOrders);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (isSharePointWorkbookConfigured && !connectedUser) return;
+    let active = true;
+    const refreshCompletedOrders = async () => {
+      try {
+        const history = await listCompletedProductionSeparations();
+        if (!active) return;
+        setCompletedOrderNumbers(new Set(
+          history.map((record) => normalizeOrderNumber(record.orderNumber)).filter(Boolean),
+        ));
+        setCompletedOrdersLoaded(true);
+      } catch (error) {
+        console.error('Falha ao carregar os pedidos já arquivados:', error);
+        if (active) {
+          setCompletedOrdersLoaded(false);
+          setErrorMessage(`Não foi possível verificar os pedidos já arquivados. ${getErrorMessage(error)}`);
+        }
+      }
+    };
+    void refreshCompletedOrders();
+    const interval = window.setInterval(() => void refreshCompletedOrders(), 15_000);
+    return () => {
+      active = false;
+      window.clearInterval(interval);
+    };
+  }, [connectedUser]);
 
   useEffect(() => {
     sharedRecordRef.current = sharedRecord;
@@ -451,10 +511,15 @@ export function ProductionSeparationTab() {
         : sharedRecord;
       if (!current) return;
       await finalizeProductionSeparation(current);
+      const completedOrderNumber = normalizeOrderNumber(sequence.orderNumber);
+      if (completedOrderNumber) {
+        setCompletedOrderNumbers((currentOrders) => new Set([...currentOrders, completedOrderNumber]));
+      }
       setSequence(null);
       setSharedRecord(null);
       sharedRecordRef.current = null;
       setOrderNumber('');
+      setSeparationMode('order');
       setSerialBatch('');
       setCcidBatch('');
       markDirty(false);
@@ -477,8 +542,31 @@ export function ProductionSeparationTab() {
     setNotice('');
 
     try {
-      const ledgerRows = await loadOrderLedgerRows();
-      const generated = generateProductionSeparationSequence(ledgerRows, orderNumber);
+      let generated: ProductionSeparationSequence;
+      if (separationMode === 'manual') {
+        generated = generateManualProductionSeparationSequence(manualQuantity);
+      } else {
+        if (!completedOrdersLoaded) {
+          throw new Error('Aguarde o carregamento do histórico arquivado antes de selecionar um pedido.');
+        }
+        const selectedOrder = panelOrders.find((order) =>
+          normalizeOrderNumber(order.pedido) === normalizeOrderNumber(orderNumber) &&
+          order.status !== 'Concluído' &&
+          Number(order.falta) > 0,
+        );
+        if (!selectedOrder || completedOrderNumbers.has(normalizeOrderNumber(orderNumber))) {
+          throw new Error('Selecione um pedido pendente do Painel de pedidos para separar.');
+        }
+        const ledgerRows = await loadOrderLedgerRows();
+        generated = generateProductionSeparationSequence(
+          ledgerRows,
+          selectedOrder.pedido,
+          '',
+          Number(selectedOrder.falta),
+        );
+      }
+      setOrderNumber(generated.orderNumber);
+      setSeparationMode(generated.manual ? 'manual' : 'order');
       setSequence(generated);
       markDirty(true);
       await persistSequence(generated);
@@ -508,6 +596,18 @@ export function ProductionSeparationTab() {
     });
     markDirty(true);
   }
+
+  const selectableOrders = panelOrders.filter((order, index, orders) => {
+    const normalizedOrderNumber = normalizeOrderNumber(order.pedido);
+    return Boolean(normalizedOrderNumber) &&
+      order.status !== 'Concluído' &&
+      Number(order.falta) > 0 &&
+      !completedOrderNumbers.has(normalizedOrderNumber) &&
+      orders.findIndex((candidate) => normalizeOrderNumber(candidate.pedido) === normalizedOrderNumber) === index;
+  });
+  const canGenerate = separationMode === 'manual'
+    ? Number.isInteger(manualQuantity) && manualQuantity > 0
+    : Boolean(orderNumber.trim()) && completedOrdersLoaded;
 
   function updateDistinctValue(rowId: string, key: DistinctFieldKey, value: string) {
     setSequence((current) => {
@@ -648,26 +748,58 @@ export function ProductionSeparationTab() {
         <div>
           <h1 className="text-xl font-bold text-slate-900">Separação de pedidos</h1>
           <p className="mt-1 text-sm text-slate-600">
-            Informe o número do pedido para gerar a sequência a partir de Lançamentos.
+            Selecione um pedido pendente do Painel ou gere uma separação manual.
           </p>
         </div>
       </header>
 
       <form onSubmit={handleGenerate} className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:flex-row sm:items-end">
         <label className="block flex-1 text-sm font-medium text-slate-700">
-          Nº do pedido
-          <input
-            type="text"
-            required
-            value={orderNumber}
-            onChange={(event) => setOrderNumber(event.target.value)}
-            placeholder="Digite o número do pedido"
-            className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
-          />
+          Pedido para separar
+          <select
+            value={separationMode === 'manual' ? MANUAL_MODE_VALUE : orderNumber}
+            onChange={(event) => {
+              const value = event.target.value;
+              if (value === MANUAL_MODE_VALUE) {
+                setSeparationMode('manual');
+                setOrderNumber('');
+              } else {
+                setSeparationMode('order');
+                setOrderNumber(value);
+              }
+            }}
+            className="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+          >
+            <option value="">Selecione um pedido pendente</option>
+            {completedOrdersLoaded && selectableOrders.map((order) => (
+              <option key={order.id} value={order.pedido}>
+                {order.pedido} — faltam {order.falta} equipamento(s)
+              </option>
+            ))}
+            {sequence?.orderNumber && !sequence.manual &&
+              !selectableOrders.some((order) => normalizeOrderNumber(order.pedido) === normalizeOrderNumber(sequence.orderNumber)) && (
+                <option value={sequence.orderNumber}>{sequence.orderNumber} — sequência atual</option>
+              )}
+            <option value={MANUAL_MODE_VALUE}>Separação manual sem pedido</option>
+          </select>
         </label>
+        {separationMode === 'manual' && (
+          <label className="block text-sm font-medium text-slate-700">
+            Quantidade de equipamentos
+            <input
+              type="number"
+              min="1"
+              step="1"
+              required
+              value={manualQuantity}
+              onChange={(event) => setManualQuantity(Number(event.target.value))}
+              className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+            />
+          </label>
+        )}
         <button
           type="submit"
-          disabled={generating || loadingCurrentSequence}
+          disabled={generating || loadingCurrentSequence || !canGenerate}
           className="inline-flex min-h-10 items-center justify-center gap-2 rounded-md bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-60"
         >
           {generating || loadingCurrentSequence ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Search className="h-4 w-4" />}
@@ -675,6 +807,14 @@ export function ProductionSeparationTab() {
         </button>
       </form>
 
+      {!completedOrdersLoaded && isSharePointWorkbookConfigured && (
+        <p className="text-xs text-slate-500">
+          Carregando o histórico arquivado para filtrar pedidos já finalizados. A separação manual continua disponível.
+        </p>
+      )}
+      {completedOrdersLoaded && selectableOrders.length === 0 && (
+        <p className="text-xs text-slate-500">Não há pedidos pendentes para separar no Painel.</p>
+      )}
       {errorMessage && (
         <div role="alert" className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">
           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
@@ -687,7 +827,11 @@ export function ProductionSeparationTab() {
         <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-4 py-3">
             <div>
-              <h2 className="font-semibold text-slate-900">Pedido {sequence.orderNumber}</h2>
+              <h2 className="font-semibold text-slate-900">
+                {sequence.orderNumber
+                  ? `Pedido ${sequence.orderNumber}`
+                  : 'Separação manual sem pedido'}
+              </h2>
               <label className="mt-1 flex items-center gap-1 text-sm text-slate-600">
                 Cliente:
                 <input
@@ -746,7 +890,9 @@ export function ProductionSeparationTab() {
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
               {REPEATED_COLUMNS.map((column) => (
                 <label key={column.key} className="block text-xs font-medium text-slate-600">
-                  {column.label}
+                  {column.key === 'orderNumber' && sequence.manual
+                    ? 'Nº do pedido (opcional)'
+                    : column.label}
                   <input
                     type="text"
                     value={sequence.rows[0]?.[column.key] ?? ''}
@@ -832,7 +978,7 @@ export function ProductionSeparationTab() {
             </table>
           </div>
           <p className="border-t border-slate-200 px-4 py-2 text-xs text-slate-500">
-            Os valores repetidos são editados no painel acima. Serial e CCID podem ser ajustados por linha. Gerar outro pedido substitui a sequência atual.
+            Os valores repetidos são editados no painel acima. Serial e CCID podem ser ajustados por linha. Gerar uma nova sequência substitui a atual.
           </p>
         </section>
       ) : (

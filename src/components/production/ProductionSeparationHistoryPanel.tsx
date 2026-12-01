@@ -203,7 +203,9 @@ function FragmentHistoryRow({
   return (
     <>
       <tr className="border-t border-slate-200">
-        <td className="px-3 py-2 font-medium text-slate-900">{record.orderNumber}</td>
+        <td className="px-3 py-2 font-medium text-slate-900">
+          {record.orderNumber || (record.data.manual ? 'Sem pedido (manual)' : '—')}
+        </td>
         <td className="px-3 py-2 text-slate-700">{record.clientName || '—'}</td>
         <td className="px-3 py-2 text-slate-700">{formatDateTime(record.finalizedAt)}</td>
         <td className="px-3 py-2 text-slate-700">{record.data.equipment.length}</td>
