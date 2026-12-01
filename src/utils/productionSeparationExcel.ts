@@ -5,6 +5,23 @@ import type {
 
 const HEADER_FILL = 'FF12365C';
 
+export async function copyRowsToClipboard(
+  headers: string[],
+  rows: Array<Array<string | number>>,
+): Promise<void> {
+  if (!navigator.clipboard?.writeText) {
+    throw new Error('A cópia para a área de transferência não está disponível neste navegador.');
+  }
+  const toCell = (value: string | number): string => {
+    const text = String(value).replace(/[\t\r\n]/g, ' ');
+    return /^[=+\-@]/.test(text) ? `'${text}` : text;
+  };
+  const text = [headers, ...rows]
+    .map((row) => row.map(toCell).join('\t'))
+    .join('\r\n');
+  await navigator.clipboard.writeText(text);
+}
+
 function styleWorksheet(worksheet: import('exceljs').Worksheet): void {
   worksheet.views = [{ state: 'frozen', ySplit: 1 }];
   worksheet.autoFilter = {

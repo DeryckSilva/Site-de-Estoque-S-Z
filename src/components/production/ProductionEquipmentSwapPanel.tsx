@@ -1,7 +1,8 @@
 import { useState, type FormEvent } from 'react';
-import { AlertCircle, LoaderCircle, Repeat2 } from 'lucide-react';
+import { AlertCircle, Copy, LoaderCircle, Repeat2 } from 'lucide-react';
 import { createProductionEquipmentSwap } from '../../services/productionSeparationService';
 import type { EquipmentSwapComponent } from '../../types/productionSeparation';
+import { copyRowsToClipboard } from '../../utils/productionSeparationExcel';
 
 function localDate(): string {
   const now = new Date();
@@ -53,6 +54,43 @@ export function ProductionEquipmentSwapPanel() {
       setErrorMessage(errorText(error));
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function handleCopyToExcel() {
+    if (!orderNumber.trim() || !previousValue.trim() || !newValue.trim()) {
+      setErrorMessage('Preencha o pedido, o valor antigo e o novo valor antes de copiar.');
+      return;
+    }
+    setErrorMessage('');
+    setNotice('');
+    try {
+      await copyRowsToClipboard(
+        [
+          'Nº do pedido',
+          'Cliente',
+          'Equipamento',
+          'Item trocado',
+          'Valor antigo',
+          'Valor novo',
+          'Responsável',
+          'Data da troca',
+        ],
+        [[
+          orderNumber.trim(),
+          clientName.trim(),
+          equipmentType.trim(),
+          component === 'serial' ? 'Serial' : 'Chip / CCID',
+          previousValue.trim(),
+          newValue.trim(),
+          responsible.trim(),
+          swappedOn,
+        ]],
+      );
+      setNotice('Troca copiada. Cole-a (Ctrl+V) na próxima linha vazia da aba "Contingência - Trocas" da planilha compartilhada. Se ainda não existir, crie a aba; remova o cabeçalho repetido ao adicionar outras trocas. Ela só fica online depois de colar no Excel.');
+    } catch (error) {
+      console.error('Falha ao copiar a troca para o Excel:', error);
+      setErrorMessage(errorText(error));
     }
   }
 
@@ -110,10 +148,14 @@ export function ProductionEquipmentSwapPanel() {
           Data da troca
           <input required type="date" value={swappedOn} onChange={(event) => setSwappedOn(event.target.value)} className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm font-normal" />
         </label>
-        <div className="flex items-end">
+        <div className="flex flex-wrap items-end gap-2">
           <button type="submit" disabled={saving} className="inline-flex min-h-10 items-center gap-2 rounded-md bg-amber-600 px-4 py-2 text-sm font-semibold text-white hover:bg-amber-700 disabled:cursor-not-allowed disabled:opacity-60">
             {saving ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Repeat2 className="h-4 w-4" />}
             {saving ? 'Registrando...' : 'Registrar troca'}
+          </button>
+          <button type="button" disabled={saving} onClick={() => void handleCopyToExcel()} className="inline-flex min-h-10 items-center gap-2 rounded-md border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-60">
+            <Copy className="h-4 w-4" />
+            Copiar para Excel
           </button>
         </div>
       </form>

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { AlertCircle, Archive, ClipboardList, FileSpreadsheet, LoaderCircle, LogIn, Search, Save } from 'lucide-react';
+import { AlertCircle, Archive, ClipboardList, Copy, FileSpreadsheet, LoaderCircle, LogIn, Search, Save } from 'lucide-react';
 import {
   createProductionSeparation,
   finalizeProductionSeparation,
@@ -24,6 +24,7 @@ import {
   type ProductionSeparationRow,
   type ProductionSeparationSequence,
 } from '../../utils/productionSeparationGenerator';
+import { copyRowsToClipboard } from '../../utils/productionSeparationExcel';
 import { ProductionSeparationHistoryPanel } from './ProductionSeparationHistoryPanel';
 import { ProductionEquipmentSwapPanel } from './ProductionEquipmentSwapPanel';
 import { ProductionEquipmentSwapHistoryPanel } from './ProductionEquipmentSwapHistoryPanel';
@@ -384,6 +385,61 @@ export function ProductionSeparationTab() {
     }
   }
 
+  async function handleCopySequenceToExcel() {
+    if (!sequence) return;
+    setErrorMessage('');
+    setNotice('');
+    const headers = [
+      'Nº do pedido',
+      'Cliente',
+      'Unidade',
+      'Tipo de equipamento',
+      'Serial',
+      'CCID / chip',
+      'Cor termo',
+      'Tam. termo',
+      'Diâmetro',
+      'Qtd. termo',
+      'Bateria',
+      'Tipo cx. Kraft',
+      'Qtd. Kraft',
+      'Tipo cx. 3D',
+      'Qtd. 3D',
+      'Tipo ímã',
+      'Qtd. ímã',
+      'Data',
+      'Responsável',
+    ];
+    const rows = sequence.rows.map((row, index) => [
+      sequence.orderNumber,
+      sequence.clientName,
+      index + 1,
+      row.equipmentType,
+      row.serialNumber,
+      row.ccid,
+      row.terminalColor,
+      row.terminalSize,
+      row.terminalDiameter,
+      row.terminalQuantity,
+      row.battery,
+      row.kraftBoxType,
+      row.kraftQuantity,
+      row.box3dType,
+      row.box3dQuantity,
+      row.magnetType,
+      row.magnetQuantity,
+      row.deliveryDate,
+      row.responsible,
+    ]);
+    try {
+      await copyRowsToClipboard(headers, rows);
+      setNotice('Dados copiados. Cole (Ctrl+V) na próxima linha vazia da aba "Contingência - Separações" da planilha compartilhada. Se ainda não existir, crie a aba; remova o cabeçalho repetido ao adicionar outros pedidos. Os dados só ficam online depois de colar no Excel.');
+    } catch (error) {
+      console.error('Falha ao copiar a sequência para o Excel:', error);
+      setErrorMessage(getErrorMessage(error));
+    }
+  }
+
   async function handleFinalize() {
     if (!sequence) return;
 
@@ -646,6 +702,15 @@ export function ProductionSeparationTab() {
               <span className="rounded-full bg-blue-50 px-3 py-1 text-sm font-medium text-blue-800">
                 {sequence.rows.length} {sequence.rows.length === 1 ? 'unidade' : 'unidades'}
               </span>
+              <button
+                type="button"
+                disabled={saving || finalizing}
+                onClick={() => void handleCopySequenceToExcel()}
+                className="inline-flex items-center gap-2 rounded-md border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                <Copy className="h-4 w-4" />
+                Copiar para Excel
+              </button>
               {isDirty && (
                 <button
                   type="button"
