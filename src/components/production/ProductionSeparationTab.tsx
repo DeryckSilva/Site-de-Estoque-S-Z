@@ -32,18 +32,16 @@ import { copyRowsToClipboard } from '../../utils/productionSeparationExcel';
 import { ProductionSeparationHistoryPanel } from './ProductionSeparationHistoryPanel';
 import { ProductionEquipmentSwapPanel } from './ProductionEquipmentSwapPanel';
 import { ProductionEquipmentSwapHistoryPanel } from './ProductionEquipmentSwapHistoryPanel';
-import { ProductionEquipmentSupportPanel } from './ProductionEquipmentSupportPanel';
 
 const CURRENT_SEQUENCE_ID = '00000000-0000-4000-8000-000000000001';
 const MANUAL_MODE_VALUE = '__manual_separation__';
-type SeparationSection = 'current' | 'history' | 'swap' | 'swapHistory' | 'supportN2';
+type SeparationSection = 'current' | 'history' | 'swap' | 'swapHistory';
 
 const SECTIONS: Array<{ id: SeparationSection; label: string }> = [
   { id: 'current', label: 'Separação atual' },
   { id: 'history', label: 'Histórico' },
   { id: 'swap', label: 'Troca manual' },
   { id: 'swapHistory', label: 'Histórico de trocas' },
-  { id: 'supportN2', label: 'Suporte N2' },
 ];
 
 const COLUMNS: Array<{ key: keyof Omit<ProductionSeparationRow, 'id'>; label: string }> = [
@@ -1047,7 +1045,6 @@ export function ProductionSeparationTab() {
       {activeSection === 'history' && <ProductionSeparationHistoryPanel />}
       {activeSection === 'swap' && <ProductionEquipmentSwapPanel />}
       {activeSection === 'swapHistory' && <ProductionEquipmentSwapHistoryPanel />}
-      {activeSection === 'supportN2' && <ProductionEquipmentSupportPanel />}
     </div>
   );
 }

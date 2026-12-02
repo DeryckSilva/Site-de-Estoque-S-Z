@@ -32,6 +32,7 @@ import {
   MapPinned,
   PenLine,
   QrCode,
+  Wrench,
 } from 'lucide-react';
 import { ProductionMappingTab } from './components/mapping/ProductionMappingTab';
 import { OrdersDashboardTab } from './components/production/OrdersDashboardTab';
@@ -41,6 +42,7 @@ import { ProductionSeparationTab } from './components/production/ProductionSepar
 import { PickupSignatureTab } from './components/production/PickupSignatureTab';
 import { PickupSignaturePage } from './components/production/PickupSignaturePage';
 import { PickupKioskTab } from './components/production/PickupKioskTab';
+import { ProductionEquipmentSupportPanel } from './components/production/ProductionEquipmentSupportPanel';
 import { EQUIPMENT_ITEMS } from './data/initialData';
 import {
   beginSharePointSignIn,
@@ -272,6 +274,7 @@ const NAV_GROUPS = [
       { id: 'ordens_producao', label: 'Painel de Pedidos', icon: ClipboardList },
       { id: 'pre_saida', label: 'Pré-saída', icon: ClipboardMinus },
       { id: 'separacao_producao', label: 'Separação de pedidos', icon: ClipboardCheck },
+      { id: 'suporte_n2', label: 'Suporte N2', icon: Wrench },
       { id: 'assinaturas', label: 'Assinatura da retirada', icon: QrCode },
       { id: 'retirada_interativa', label: 'Retirada pelo tablet', icon: PenLine },
     ],
@@ -1133,6 +1136,7 @@ function getInitialView(): string {
   if (view === 'retirada-interativa') return 'retirada_interativa';
   if (view === 'mapa-ao-vivo') return 'mapeamento_ao_vivo';
   if (view === 'separacao-de-pedidos') return 'separacao_producao';
+  if (view === 'suporte-n2') return 'suporte_n2';
   return 'ordens_producao';
 }
 
@@ -1181,6 +1185,7 @@ export default function App() {
     else if (viewId === 'assinaturas') url.searchParams.set('view', 'assinaturas');
     else if (viewId === 'retirada_interativa') url.searchParams.set('view', 'retirada-interativa');
     else if (viewId === 'separacao_producao') url.searchParams.set('view', 'separacao-de-pedidos');
+    else if (viewId === 'suporte_n2') url.searchParams.set('view', 'suporte-n2');
     else url.searchParams.delete('view');
     window.history.pushState({}, '', url);
   };
@@ -1284,6 +1289,8 @@ export default function App() {
         return 'Pré-saída';
       case 'separacao_producao':
         return 'Separação de pedidos';
+      case 'suporte_n2':
+        return 'Suporte N2';
       case 'assinaturas':
         return 'Assinatura da retirada';
       case 'retirada_interativa':
@@ -1468,6 +1475,7 @@ export default function App() {
 
             {currentView === 'pre_saida' && <PreExitTab />}
             {currentView === 'separacao_producao' && <ProductionSeparationTab />}
+            {currentView === 'suporte_n2' && <ProductionEquipmentSupportPanel responsibleName={sharePointUsername} />}
             {currentView === 'assinaturas' && <PickupSignatureTab />}
             {currentView === 'retirada_interativa' && <PickupKioskTab />}
 

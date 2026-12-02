@@ -5,15 +5,66 @@ import {
   listProductionEquipmentSwaps,
   saveProductionEquipmentSupportDiagnosis,
 } from '../../services/productionSeparationService';
+import { isSharePointWorkbookConfigured } from '../../services/sharePointWorkbook';
 import type {
   EquipmentSupportStatus,
   ProductionEquipmentSupportDiagnosis,
   ProductionEquipmentSwap,
 } from '../../types/productionSeparation';
 
+interface SupportEquipmentCandidate {
+  id: string;
+  serialNumber: string;
+  orderNumber: string;
+  swappedOn: string;
+}
+
 function localDate(): string {
   const now = new Date();
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+}
+
+function serialValues(value: string): string[] {
+  return value.split(',').map((serial) => serial.trim()).filter(Boolean);
+}
+
+function normalizeSerial(value: string): string {
+  return value.trim().toLocaleUpperCase('pt-BR');
+}
+
+function supportCandidates(swaps: ProductionEquipmentSwap[]): SupportEquipmentCandidate[] {
+  const candidates = new Map<string, SupportEquipmentCandidate>();
+  swaps.forEach((swap) => {
+    if (swap.component !== 'serial') return;
+
+    const previousSerials = serialValues(swap.previousValue);
+    const replacementSerials = serialValues(swap.newValue);
+    const replacedSerials = [...previousSerials, ...replacementSerials.slice(0, -1)];
+    replacedSerials.forEach((serialNumber) => {
+      const key = normalizeSerial(serialNumber);
+      if (!key || candidates.has(key)) return;
+      candidates.set(key, {
+        id: `serial:${key}`,
+        serialNumber,
+        orderNumber: swap.orderNumber,
+        swappedOn: swap.swappedOn,
+      });
+    });
+  });
+  return [...candidates.values()].sort((left, right) =>
+    left.serialNumber.localeCompare(right.serialNumber, 'pt-BR'),
+  );
+}
+
+function diagnosedSerials(diagnoses: ProductionEquipmentSupportDiagnosis[]): Set<string> {
+  const serials = new Set<string>();
+  diagnoses.forEach((item) => {
+    if (item.component !== 'serial') return;
+    serialValues(item.previousValue || item.equipmentNumber).forEach((serial) => {
+      serials.add(normalizeSerial(serial));
+    });
+  });
+  return serials;
 }
 
 function statusStyle(status: EquipmentSupportStatus): string {
@@ -23,13 +74,13 @@ function statusStyle(status: EquipmentSupportStatus): string {
   return 'border-amber-200 bg-amber-50 text-amber-800';
 }
 
-export function ProductionEquipmentSupportPanel() {
+export function ProductionEquipmentSupportPanel({ responsibleName }: { responsibleName: string }) {
   const [swaps, setSwaps] = useState<ProductionEquipmentSwap[]>([]);
   const [diagnoses, setDiagnoses] = useState<ProductionEquipmentSupportDiagnosis[]>([]);
   const [selectedSwapId, setSelectedSwapId] = useState('');
+  const [search, setSearch] = useState('');
   const [status, setStatus] = useState<EquipmentSupportStatus>('Pendente');
   const [diagnosis, setDiagnosis] = useState('');
-  const [diagnosedBy, setDiagnosedBy] = useState('');
   const [diagnosedOn, setDiagnosedOn] = useState(localDate);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -38,43 +89,61 @@ export function ProductionEquipmentSupportPanel() {
 
   useEffect(() => {
     let active = true;
-    void Promise.all([
-      listProductionEquipmentSwaps(),
-      listProductionEquipmentSupportDiagnoses(),
-    ])
-      .then(([swapResult, diagnosisResult]) => {
-        if (active) {
-          setSwaps(swapResult);
-          setDiagnoses(diagnosisResult);
-        }
-      })
-      .catch((error) => {
-        if (active) setErrorMessage(error instanceof Error ? error.message : 'Não foi possível carregar os equipamentos trocados.');
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => { active = false; };
+    let refreshing = false;
+    const refresh = () => {
+      if (refreshing) return;
+      refreshing = true;
+      void Promise.all([listProductionEquipmentSwaps(), listProductionEquipmentSupportDiagnoses()])
+        .then(([swapResult, diagnosisResult]) => {
+          if (active) {
+            setSwaps(swapResult);
+            setDiagnoses(diagnosisResult);
+          }
+        })
+        .catch((error) => {
+          if (active) setErrorMessage(error instanceof Error ? error.message : 'Não foi possível carregar os equipamentos trocados.');
+        })
+        .finally(() => {
+          refreshing = false;
+          if (active) setLoading(false);
+        });
+    };
+    refresh();
+    const interval = isSharePointWorkbookConfigured ? window.setInterval(refresh, 15_000) : undefined;
+    return () => {
+      active = false;
+      if (interval !== undefined) window.clearInterval(interval);
+    };
   }, []);
 
   useEffect(() => {
     if (!selectedSwapId) return;
-    const existing = diagnoses.find((item) => item.swapId === selectedSwapId);
-    setStatus(existing?.status ?? 'Pendente');
-    setDiagnosis(existing?.diagnosis ?? '');
-    setDiagnosedBy(existing?.diagnosedBy ?? '');
-    setDiagnosedOn(existing?.diagnosedOn ?? localDate());
-  }, [selectedSwapId, diagnoses]);
+    setStatus('Pendente');
+    setDiagnosis('');
+    setDiagnosedOn(localDate());
+    setErrorMessage('');
+    setNotice('');
+  }, [selectedSwapId]);
 
-  const diagnosisBySwap = useMemo(
-    () => new Map(diagnoses.map((item) => [item.swapId, item])),
-    [diagnoses],
-  );
+  const pendingEquipment = useMemo(() => {
+    const diagnosed = diagnosedSerials(diagnoses);
+    const query = search.trim().toLocaleLowerCase('pt-BR');
+    return supportCandidates(swaps).filter((candidate) =>
+      !diagnosed.has(normalizeSerial(candidate.serialNumber)) &&
+      (!query || candidate.serialNumber.toLocaleLowerCase('pt-BR').includes(query) ||
+        candidate.orderNumber.toLocaleLowerCase('pt-BR').includes(query)),
+    );
+  }, [swaps, diagnoses, search]);
+  const selectedEquipment = pendingEquipment.find((candidate) => candidate.id === selectedSwapId);
+  const visibleDiagnoses = diagnoses.filter((item) => item.component === 'serial');
 
   async function saveDiagnosis() {
-    const swap = swaps.find((item) => item.id === selectedSwapId);
-    if (!swap) {
+    if (!selectedEquipment) {
       setErrorMessage('Selecione um equipamento antigo trocado.');
+      return;
+    }
+    if (!responsibleName.trim()) {
+      setErrorMessage('Não foi possível identificar o técnico pelo login. Conecte-se com sua conta Microsoft e tente novamente.');
       return;
     }
     if (!diagnosis.trim()) {
@@ -87,24 +156,26 @@ export function ProductionEquipmentSupportPanel() {
     try {
       const now = new Date().toISOString();
       const record: ProductionEquipmentSupportDiagnosis = {
-        id: diagnosisBySwap.get(swap.id)?.id ?? crypto.randomUUID(),
-        swapId: swap.id,
-        orderNumber: swap.orderNumber,
-        equipmentNumber: swap.equipmentType || swap.previousValue,
-        previousValue: swap.previousValue,
-        component: swap.component,
+        id: crypto.randomUUID(),
+        swapId: selectedEquipment.id,
+        orderNumber: selectedEquipment.orderNumber,
+        equipmentNumber: selectedEquipment.serialNumber,
+        previousValue: selectedEquipment.serialNumber,
+        component: 'serial',
         status,
         diagnosis: diagnosis.trim(),
-        diagnosedBy: diagnosedBy.trim(),
+        diagnosedBy: responsibleName.trim(),
         diagnosedOn,
         updatedAt: now,
       };
       const next = [
         record,
-        ...diagnoses.filter((item) => item.swapId !== swap.id),
+        ...diagnoses.filter((item) => item.swapId !== selectedEquipment.id),
       ];
       await saveProductionEquipmentSupportDiagnosis(record);
       setDiagnoses(next);
+      setSelectedSwapId('');
+      setDiagnosis('');
       setNotice('Diagnóstico do Suporte N2 registrado.');
     } catch (error) {
       setErrorMessage(error instanceof Error ? error.message : 'Não foi possível registrar o diagnóstico.');
@@ -130,53 +201,90 @@ export function ProductionEquipmentSupportPanel() {
       )}
       {notice && <p role="status" className="rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800">{notice}</p>}
 
-      <div className="grid gap-4 lg:grid-cols-[1fr_1fr]">
-        <label className="text-sm font-medium text-slate-700">
-          Equipamento antigo trocado
-          <select value={selectedSwapId} onChange={(event) => setSelectedSwapId(event.target.value)} className="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm font-normal">
-            <option value="">Selecione...</option>
-            {swaps.map((swap) => (
-              <option key={swap.id} value={swap.id}>
-                {swap.equipmentType || swap.previousValue} — Pedido {swap.orderNumber} — {swap.component === 'serial' ? 'Serial' : 'CCID'} antigo: {swap.previousValue}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="text-sm font-medium text-slate-700">
-          Situação
-          <select value={status} onChange={(event) => setStatus(event.target.value as EquipmentSupportStatus)} className="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm font-normal">
-            <option>Pendente</option>
-            <option>Em análise</option>
-            <option>Aprovado</option>
-            <option>Reprovado</option>
-          </select>
-        </label>
-        <label className="text-sm font-medium text-slate-700 lg:col-span-2">
-          Diagnóstico
-          <textarea required rows={4} value={diagnosis} onChange={(event) => setDiagnosis(event.target.value)} className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm font-normal" placeholder="Descreva o defeito encontrado, testes realizados e conclusão técnica." />
-        </label>
-        <label className="text-sm font-medium text-slate-700">
-          Técnico responsável
-          <input value={diagnosedBy} onChange={(event) => setDiagnosedBy(event.target.value)} className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm font-normal" />
-        </label>
-        <label className="text-sm font-medium text-slate-700">
-          Data da análise
-          <input type="date" value={diagnosedOn} onChange={(event) => setDiagnosedOn(event.target.value)} className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm font-normal" />
-        </label>
-      </div>
+      <div className="grid gap-4 lg:grid-cols-[minmax(0,1.3fr)_minmax(340px,0.7fr)]">
+        <section className="space-y-3 rounded-lg border border-slate-200 p-3">
+          <div className="flex flex-wrap items-end justify-between gap-3">
+            <div>
+              <h3 className="font-semibold text-slate-900">Seriais aguardando análise</h3>
+              <p className="text-xs text-slate-500">{pendingEquipment.length} equipamento(s) disponíveis · chips/CCID não são exibidos</p>
+            </div>
+            <input aria-label="Buscar por serial ou pedido" placeholder="Buscar serial ou pedido" value={search} onChange={(event) => setSearch(event.target.value)} className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm sm:w-64" />
+          </div>
+          <div className="max-h-[420px] space-y-2 overflow-y-auto pr-1">
+            {loading ? (
+              <p className="rounded-md bg-slate-50 p-4 text-sm text-slate-500">Carregando seriais do histórico...</p>
+            ) : pendingEquipment.length ? pendingEquipment.map((candidate) => (
+              <button
+                key={candidate.id}
+                type="button"
+                aria-pressed={selectedSwapId === candidate.id}
+                onClick={() => setSelectedSwapId(candidate.id)}
+                className={`flex w-full flex-wrap items-center justify-between gap-3 rounded-lg border p-3 text-left transition-colors ${
+                  selectedSwapId === candidate.id
+                    ? 'border-violet-500 bg-violet-50 ring-1 ring-violet-300'
+                    : 'border-slate-200 bg-white hover:border-violet-300 hover:bg-slate-50'
+                }`}
+              >
+                <span>
+                  <span className="block font-mono text-lg font-bold tracking-wide text-slate-900">{candidate.serialNumber}</span>
+                  <span className="mt-1 block text-xs text-slate-600">Serial antigo trocado · Pedido {candidate.orderNumber || '—'}</span>
+                </span>
+                <span className="text-xs text-slate-500">{candidate.swappedOn.split('-').reverse().join('/')}</span>
+              </button>
+            )) : (
+              <p className="rounded-md bg-slate-50 p-4 text-sm text-slate-500">
+                {search ? 'Nenhum serial corresponde à busca.' : 'Não há seriais pendentes para diagnóstico.'}
+              </p>
+            )}
+          </div>
+        </section>
 
-      <button type="button" disabled={saving || loading} onClick={saveDiagnosis} className="inline-flex items-center gap-2 rounded-md bg-violet-700 px-4 py-2 text-sm font-semibold text-white hover:bg-violet-800 disabled:cursor-not-allowed disabled:opacity-60">
-        {saving ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
-        {saving ? 'Salvando...' : 'Salvar diagnóstico'}
-      </button>
+        <section className="space-y-3 rounded-lg border border-slate-200 p-3">
+          <h3 className="font-semibold text-slate-900">Registrar diagnóstico</h3>
+          {selectedEquipment ? (
+            <div className="rounded-md border border-violet-200 bg-violet-50 p-3">
+              <p className="text-xs font-medium uppercase tracking-wide text-violet-700">Serial selecionado · valor antigo</p>
+              <p className="mt-1 font-mono text-xl font-bold text-slate-900">{selectedEquipment.serialNumber}</p>
+              <p className="mt-1 text-xs text-slate-600">Pedido {selectedEquipment.orderNumber || '—'}</p>
+            </div>
+          ) : (
+            <p className="rounded-md bg-slate-50 p-3 text-sm text-slate-500">Selecione um serial na lista para iniciar a análise.</p>
+          )}
+          <label className="block text-sm font-medium text-slate-700">
+            Situação
+            <select value={status} onChange={(event) => setStatus(event.target.value as EquipmentSupportStatus)} className="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm font-normal">
+              <option>Pendente</option>
+              <option>Em análise</option>
+              <option>Aprovado</option>
+              <option>Reprovado</option>
+            </select>
+          </label>
+          <label className="block text-sm font-medium text-slate-700">
+            Diagnóstico
+            <textarea required rows={4} value={diagnosis} onChange={(event) => setDiagnosis(event.target.value)} className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm font-normal" placeholder="Descreva o defeito encontrado, testes realizados e conclusão técnica." />
+          </label>
+          <label className="block text-sm font-medium text-slate-700">
+            Técnico responsável (login)
+            <input readOnly value={responsibleName} placeholder="Login não identificado" className="mt-1 w-full rounded-md border border-slate-300 bg-slate-50 px-3 py-2 text-sm font-normal" />
+          </label>
+          {!responsibleName.trim() && <p className="text-xs text-amber-800">Conecte-se com sua conta Microsoft para registrar o técnico responsável automaticamente.</p>}
+          <label className="block text-sm font-medium text-slate-700">
+            Data da análise
+            <input type="date" value={diagnosedOn} onChange={(event) => setDiagnosedOn(event.target.value)} className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm font-normal" />
+          </label>
+          <button type="button" disabled={saving || loading || !selectedEquipment || !responsibleName.trim()} onClick={() => void saveDiagnosis()} className="inline-flex items-center gap-2 rounded-md bg-violet-700 px-4 py-2 text-sm font-semibold text-white hover:bg-violet-800 disabled:cursor-not-allowed disabled:opacity-60">
+            {saving ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
+            {saving ? 'Salvando...' : 'Salvar diagnóstico'}
+          </button>
+        </section>
+      </div>
 
       <div className="overflow-x-auto rounded-lg border border-slate-200">
         <table className="w-full min-w-[900px] border-collapse text-left text-sm">
           <thead className="bg-slate-100 text-xs font-semibold text-slate-700">
             <tr>
               <th className="px-3 py-2">Pedido</th>
-              <th className="px-3 py-2">Nº do equipamento</th>
-              <th className="px-3 py-2">Valor antigo</th>
+              <th className="px-3 py-2">Nº do serial antigo</th>
               <th className="px-3 py-2">Situação</th>
               <th className="px-3 py-2">Diagnóstico</th>
               <th className="px-3 py-2">Responsável</th>
@@ -185,11 +293,10 @@ export function ProductionEquipmentSupportPanel() {
           </thead>
           <tbody>
             {loading ? (
-              <tr><td colSpan={7} className="px-3 py-8 text-center text-slate-500">Carregando equipamentos trocados...</td></tr>
-            ) : diagnoses.length ? diagnoses.map((item) => (
+              <tr><td colSpan={6} className="px-3 py-8 text-center text-slate-500">Carregando equipamentos trocados...</td></tr>
+            ) : visibleDiagnoses.length ? visibleDiagnoses.map((item) => (
               <tr key={item.id} className="border-t border-slate-200">
                 <td className="px-3 py-2 font-medium text-slate-900">{item.orderNumber}</td>
-                <td className="px-3 py-2 font-mono">{item.equipmentNumber}</td>
                 <td className="px-3 py-2 font-mono">{item.previousValue}</td>
                 <td className="px-3 py-2"><span className={`inline-flex rounded-full border px-2 py-1 text-xs font-semibold ${statusStyle(item.status)}`}>{item.status}</span></td>
                 <td className="max-w-[360px] px-3 py-2 whitespace-pre-wrap">{item.diagnosis}</td>
@@ -197,7 +304,7 @@ export function ProductionEquipmentSupportPanel() {
                 <td className="px-3 py-2">{item.diagnosedOn.split('-').reverse().join('/')}</td>
               </tr>
             )) : (
-              <tr><td colSpan={7} className="px-3 py-8 text-center text-slate-500">Nenhum diagnóstico registrado.</td></tr>
+              <tr><td colSpan={6} className="px-3 py-8 text-center text-slate-500">Nenhum diagnóstico registrado.</td></tr>
             )}
           </tbody>
         </table>
