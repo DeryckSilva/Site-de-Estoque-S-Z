@@ -8,14 +8,24 @@ import type {
 const tenantId = import.meta.env.VITE_ENTRA_TENANT_ID?.trim();
 const clientId = import.meta.env.VITE_ENTRA_CLIENT_ID?.trim();
 const workbookShareUrl = import.meta.env.VITE_SHAREPOINT_WORKBOOK_URL?.trim();
+const usersSiteUrl = import.meta.env.VITE_SHAREPOINT_USERS_SITE_URL?.trim();
+const usersListName = import.meta.env.VITE_SHAREPOINT_USERS_LIST_NAME?.trim() || 'ControleUsuarios';
+const userRequestsListName = import.meta.env.VITE_SHAREPOINT_USER_REQUESTS_LIST_NAME?.trim()
+  || 'SolicitacoesUsuarios';
 const graphBaseUrl = 'https://graph.microsoft.com/v1.0';
 const graphScope = 'Files.ReadWrite.All';
+const sitesScope = 'Sites.ReadWrite.All';
+const usersReadScope = 'User.ReadBasic.All';
 const graphRequestTimeoutMs = 30_000;
 const redirectUri = typeof window === 'undefined'
   ? undefined
   : new URL(import.meta.env.BASE_URL, window.location.origin).toString();
 
 export const isSharePointWorkbookConfigured = Boolean(tenantId && clientId && workbookShareUrl);
+export const isSharePointUsersListConfigured = Boolean(tenantId && clientId && usersSiteUrl);
+export const isSharePointUserAccessConfigured = Boolean(
+  tenantId && clientId && (workbookShareUrl || usersSiteUrl),
+);
 
 const msalConfig: Configuration | undefined = tenantId && clientId
   ? {
@@ -35,6 +45,9 @@ let msalInitialization: Promise<void> | null = null;
 let msalRedirectHandling: Promise<AuthenticationResult | null> | null = null;
 let workbookDriveId: string | null = null;
 let workbookItemId: string | null = null;
+let usersSiteId: string | null = null;
+const usersListIds = new Map<string, string>();
+const userLoginsById = new Map<string, string>();
 const initializedTables = new Set<string>();
 
 export class GraphRequestError extends Error {
@@ -85,6 +98,33 @@ interface GraphRange {
 interface GraphCollection<T> {
   value?: T[];
   '@odata.nextLink'?: string;
+}
+
+export interface SharePointListItem {
+  id: string;
+  fields?: Record<string, unknown>;
+}
+
+export interface SharePointUserRequestItem extends SharePointListItem {
+  createdBy?: {
+    user?: {
+      id?: unknown;
+    };
+  };
+}
+
+interface GraphSite {
+  id?: unknown;
+}
+
+interface GraphSharePointList {
+  id?: unknown;
+  displayName?: unknown;
+}
+
+interface GraphUser {
+  id?: unknown;
+  userPrincipalName?: unknown;
 }
 
 interface TableDefinition {
@@ -152,9 +192,9 @@ export const separationWorkbookTables = {
 } satisfies Record<string, TableDefinition>;
 
 async function getApplication(): Promise<PublicClientApplication> {
-  if (!msalConfig || !isSharePointWorkbookConfigured) {
+  if (!msalConfig || !isSharePointUserAccessConfigured) {
     throw new Error(
-      'Configure VITE_ENTRA_TENANT_ID, VITE_ENTRA_CLIENT_ID e VITE_SHAREPOINT_WORKBOOK_URL para conectar ao Excel Online.',
+      'Configure o tenant e o aplicativo Microsoft Entra, além do site geral do SharePoint ou da pasta de trabalho.',
     );
   }
   if (!msalApplication) {
@@ -180,14 +220,14 @@ async function getApplication(): Promise<PublicClientApplication> {
 }
 
 export async function getSharePointAccount(): Promise<AccountInfo | null> {
-  if (!msalConfig || !isSharePointWorkbookConfigured) return null;
+  if (!msalConfig || !isSharePointUserAccessConfigured) return null;
   const application = await getApplication();
   const account = application.getActiveAccount() ?? application.getAllAccounts()[0] ?? null;
   if (account) application.setActiveAccount(account);
   return account;
 }
 
-async function acquireAccessToken(): Promise<AuthenticationResult> {
+async function acquireAccessToken(scope = graphScope): Promise<AuthenticationResult> {
   const application = await getApplication();
   const account = application.getActiveAccount() ?? application.getAllAccounts()[0];
 
@@ -196,7 +236,7 @@ async function acquireAccessToken(): Promise<AuthenticationResult> {
   }
 
   try {
-    return await application.acquireTokenSilent({ scopes: [graphScope], account });
+    return await application.acquireTokenSilent({ scopes: [scope], account });
   } catch (error) {
     const { InteractionRequiredAuthError } = await import('@azure/msal-browser');
     if (!(error instanceof InteractionRequiredAuthError)) throw error;
@@ -206,8 +246,12 @@ async function acquireAccessToken(): Promise<AuthenticationResult> {
 
 export async function beginSharePointSignIn(): Promise<void> {
   const application = await getApplication();
+  const scopes = [
+    ...(isSharePointWorkbookConfigured ? [graphScope] : []),
+    ...(isSharePointUsersListConfigured ? [sitesScope, usersReadScope] : []),
+  ];
   await application.loginRedirect({
-    scopes: [graphScope],
+    scopes,
     prompt: 'select_account',
     redirectStartPage: window.location.href,
   });
@@ -261,6 +305,7 @@ function getGraphOperation(path: string): string {
   if (endpoint.startsWith('/shares/')) {
     return endpoint.endsWith('/driveItem') ? 'shares/driveItem' : 'shares';
   }
+  if (endpoint.includes('/sites/')) return 'sites/lists';
   if (endpoint.includes('/workbook/tables/')) return 'workbook/tables';
   if (endpoint.includes('/workbook/tables')) return 'workbook/tables';
   if (endpoint.includes('/workbook/worksheets/')) return 'workbook/worksheets';
@@ -482,10 +527,167 @@ export async function restoreSharePointWorkbookSession(): Promise<AccountInfo | 
 export async function restoreSharePointUserAccessSession(): Promise<AccountInfo | null> {
   const account = await getSharePointAccount();
   if (!account) return null;
-  const token = await acquireAccessToken();
-  await resolveWorkbook(token.accessToken);
-  await ensureTable(separationWorkbookTables.users);
+  if (isSharePointUsersListConfigured) {
+    await acquireAccessToken(sitesScope);
+  } else {
+    const token = await acquireAccessToken();
+    await resolveWorkbook(token.accessToken);
+    await ensureTable(separationWorkbookTables.users);
+  }
   return account;
+}
+
+async function resolveUsersList(token: string, listName: string): Promise<{ siteId: string; listId: string }> {
+  if (!usersSiteUrl) throw new Error('Configure VITE_SHAREPOINT_USERS_SITE_URL com a URL do site geral.');
+  let siteUrl: URL;
+  try {
+    siteUrl = new URL(usersSiteUrl);
+  } catch {
+    throw new Error('VITE_SHAREPOINT_USERS_SITE_URL não contém uma URL válida.');
+  }
+  if (
+    siteUrl.protocol !== 'https:' ||
+    (siteUrl.hostname !== 'sharepoint.com' && !siteUrl.hostname.endsWith('.sharepoint.com'))
+  ) {
+    throw new Error('A URL do cadastro de usuários deve apontar para sharepoint.com usando HTTPS.');
+  }
+
+  if (!usersSiteId) {
+    const sitePath = siteUrl.pathname.replace(/^\/+|\/+$/g, '');
+    const siteEndpoint = sitePath
+      ? `/sites/${encodeURIComponent(siteUrl.hostname)}:/${sitePath}`
+      : `/sites/${encodeURIComponent(siteUrl.hostname)}`;
+    const site = await graphRequest<GraphSite>(siteEndpoint, {}, token);
+    if (typeof site.id !== 'string') {
+      throw new Error('O Microsoft Graph não retornou o identificador do site geral.');
+    }
+    usersSiteId = site.id;
+  }
+
+  let listId = usersListIds.get(listName);
+  if (!listId) {
+    const query = new URLSearchParams({
+      '$filter': `displayName eq '${listName.replace(/'/g, "''")}'`,
+      '$select': 'id,displayName',
+    });
+    let path: string | null =
+      `/sites/${encodeURIComponent(usersSiteId)}/lists?${query.toString()}`;
+    while (path) {
+      const page: GraphCollection<GraphSharePointList> =
+        await graphRequest<GraphCollection<GraphSharePointList>>(path, {}, token);
+      const list = (page.value ?? []).find((item) => item.displayName === listName);
+      if (typeof list?.id === 'string') {
+        listId = list.id;
+        break;
+      }
+      path = page['@odata.nextLink'] ?? null;
+    }
+    if (!listId) {
+      throw new Error(
+        `A lista SharePoint "${listName}" não foi encontrada no site geral. Crie a lista e as colunas descritas na configuração do sistema.`,
+      );
+    }
+    usersListIds.set(listName, listId);
+  }
+  return { siteId: usersSiteId, listId };
+}
+
+async function listSharePointListItems<T extends SharePointListItem>(
+  listName: string,
+  selectCreatedBy = false,
+): Promise<T[]> {
+  if (!isSharePointUsersListConfigured) {
+    throw new Error('Configure VITE_SHAREPOINT_USERS_SITE_URL para usar o cadastro independente da planilha.');
+  }
+  const token = await acquireAccessToken(sitesScope);
+  const { siteId, listId } = await resolveUsersList(token.accessToken, listName);
+  const items: T[] = [];
+  const query = new URLSearchParams({ '$expand': 'fields', '$top': '200' });
+  if (selectCreatedBy) query.set('$select', 'id,createdBy');
+  let path: string | null =
+    `/sites/${encodeURIComponent(siteId)}/lists/${encodeURIComponent(listId)}/items?${query.toString()}`;
+  while (path) {
+    const page: GraphCollection<T> = await graphRequest<GraphCollection<T>>(path, {}, token.accessToken);
+    items.push(...(page.value ?? []));
+    path = page['@odata.nextLink'] ?? null;
+  }
+  return items;
+}
+
+async function createSharePointListItem(listName: string, fields: Record<string, string>): Promise<void> {
+  const token = await acquireAccessToken(sitesScope);
+  const { siteId, listId } = await resolveUsersList(token.accessToken, listName);
+  await graphRequest(
+    `/sites/${encodeURIComponent(siteId)}/lists/${encodeURIComponent(listId)}/items`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ fields }),
+    },
+    token.accessToken,
+  );
+}
+
+async function updateSharePointListItem(
+  listName: string,
+  itemId: string,
+  fields: Record<string, string>,
+): Promise<void> {
+  const token = await acquireAccessToken(sitesScope);
+  const { siteId, listId } = await resolveUsersList(token.accessToken, listName);
+  await graphRequest(
+    `/sites/${encodeURIComponent(siteId)}/lists/${encodeURIComponent(listId)}/items/${encodeURIComponent(itemId)}/fields`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify(fields),
+    },
+    token.accessToken,
+  );
+}
+
+export async function listSharePointUserProfiles(): Promise<SharePointListItem[]> {
+  return listSharePointListItems<SharePointListItem>(usersListName);
+}
+
+export async function listSharePointUserRequests(): Promise<SharePointUserRequestItem[]> {
+  return listSharePointListItems<SharePointUserRequestItem>(userRequestsListName, true);
+}
+
+export async function getSharePointUserLogin(userId: string): Promise<string> {
+  const cachedLogin = userLoginsById.get(userId);
+  if (cachedLogin) return cachedLogin;
+  const token = await acquireAccessToken(usersReadScope);
+  const user = await graphRequest<GraphUser>(
+    `/users/${encodeURIComponent(userId)}?$select=id,userPrincipalName`,
+    {},
+    token.accessToken,
+  );
+  if (typeof user.id !== 'string' || user.id !== userId || typeof user.userPrincipalName !== 'string') {
+    throw new Error('O Microsoft Graph não retornou o login corporativo do autor da solicitação.');
+  }
+  userLoginsById.set(userId, user.userPrincipalName);
+  return user.userPrincipalName;
+}
+
+export async function createSharePointUserProfile(fields: Record<string, string>): Promise<void> {
+  await createSharePointListItem(usersListName, fields);
+}
+
+export async function updateSharePointUserProfile(
+  itemId: string,
+  fields: Record<string, string>,
+): Promise<void> {
+  await updateSharePointListItem(usersListName, itemId, fields);
+}
+
+export async function createSharePointUserRequest(fields: Record<string, string>): Promise<void> {
+  await createSharePointListItem(userRequestsListName, fields);
+}
+
+export async function updateSharePointUserRequest(
+  itemId: string,
+  fields: Record<string, string>,
+): Promise<void> {
+  await updateSharePointListItem(userRequestsListName, itemId, fields);
 }
 
 async function getRows(table: TableDefinition): Promise<GraphTableRow[]> {

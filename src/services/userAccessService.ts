@@ -1,10 +1,19 @@
 import {
   appendWorkbookTableRow,
   clearWorkbookTableRow,
+  createSharePointUserProfile,
+  createSharePointUserRequest,
+  getSharePointUserLogin,
+  getSharePointAccount,
   isSharePointWorkbookConfigured,
+  isSharePointUsersListConfigured,
+  listSharePointUserProfiles,
+  listSharePointUserRequests,
   listWorkbookTableRows,
   replaceWorkbookTableRow,
   separationWorkbookTables,
+  updateSharePointUserProfile,
+  updateSharePointUserRequest,
 } from './sharePointWorkbook';
 import {
   PROFILE_DEFAULT_VIEWS,
@@ -22,7 +31,8 @@ const managedViewIds = new Set<string>(
 );
 
 interface StoredManagedUser extends ManagedUser {
-  rowIndex: number;
+  storageId: number | string;
+  storageKind: 'workbook' | 'profile' | 'request';
 }
 
 function normalizeLogin(login: string): string {
@@ -54,14 +64,15 @@ function parseBlockedViews(value: string): ManagedViewId[] {
   }
 }
 
-function parseRow(row: { index: number; values: unknown[][] }): StoredManagedUser | null {
+function parseWorkbookRow(row: { index: number; values: unknown[][] }): StoredManagedUser | null {
   const values = row.values[0] ?? [];
   const login = valueText(values[1]);
   const loginKey = normalizeLogin(valueText(values[0]) || login);
   if (!loginKey || !login) return null;
   const profileValue = valueText(values[3]);
   return {
-    rowIndex: row.index,
+    storageId: row.index,
+    storageKind: 'workbook',
     loginKey,
     login,
     displayName: valueText(values[2]) || login,
@@ -72,21 +83,94 @@ function parseRow(row: { index: number; values: unknown[][] }): StoredManagedUse
   };
 }
 
+function parseSharePointProfile(item: { id: string; fields?: Record<string, unknown> }): StoredManagedUser | null {
+  const fields = item.fields ?? {};
+  const login = valueText(fields.Login);
+  const loginKey = normalizeLogin(valueText(fields.Title) || login);
+  if (!loginKey || !login) return null;
+  const profileValue = valueText(fields.Profile);
+  return {
+    storageId: item.id,
+    storageKind: 'profile',
+    loginKey,
+    login,
+    displayName: valueText(fields.DisplayName) || login,
+    profile: isUserProfile(profileValue) ? profileValue : 'Pendente',
+    blockedViews: parseBlockedViews(valueText(fields.BlockedViews)),
+    createdAt: valueText(fields.CreatedAt),
+    lastSeenAt: valueText(fields.LastSeenAt),
+  };
+}
+
+function parseSharePointRequest(item: {
+  id: string;
+  fields?: Record<string, unknown>;
+  createdBy?: { user?: { id?: unknown } };
+}, authorLogin: string): StoredManagedUser | null {
+  const fields = item.fields ?? {};
+  const login = authorLogin.trim();
+  const loginKey = normalizeLogin(login);
+  const creatorId = valueText(item.createdBy?.user?.id);
+  const recordedCreatorId = valueText(fields.CreatedById);
+  if (
+    !loginKey ||
+    normalizeLogin(valueText(fields.Login)) !== loginKey ||
+    normalizeLogin(valueText(fields.Title)) !== loginKey ||
+    !creatorId ||
+    creatorId.toLocaleLowerCase('en-US') !== recordedCreatorId.toLocaleLowerCase('en-US')
+  ) return null;
+  return {
+    storageId: item.id,
+    storageKind: 'request',
+    loginKey,
+    login,
+    displayName: valueText(fields.DisplayName) || login,
+    profile: 'Pendente',
+    blockedViews: [],
+    createdAt: valueText(fields.CreatedAt),
+    lastSeenAt: valueText(fields.LastSeenAt),
+  };
+}
+
 function preferredRecord(records: StoredManagedUser[]): StoredManagedUser {
   return [...records].sort((left, right) => {
+    if (left.storageKind === 'profile' && right.storageKind !== 'profile') return -1;
+    if (right.storageKind === 'profile' && left.storageKind !== 'profile') return 1;
     if (left.profile === 'Admin' && right.profile !== 'Admin') return -1;
     if (right.profile === 'Admin' && left.profile !== 'Admin') return 1;
     if (left.profile === 'Pendente' && right.profile !== 'Pendente') return 1;
     if (right.profile === 'Pendente' && left.profile !== 'Pendente') return -1;
-    return right.lastSeenAt.localeCompare(left.lastSeenAt) || left.rowIndex - right.rowIndex;
+    return right.lastSeenAt.localeCompare(left.lastSeenAt)
+      || String(left.storageId).localeCompare(String(right.storageId), undefined, { numeric: true });
   })[0];
 }
 
 async function loadUniqueUsers(): Promise<StoredManagedUser[]> {
-  const rows = await listWorkbookTableRows(separationWorkbookTables.users);
+  if (!isSharePointUsersListConfigured && !isSharePointWorkbookConfigured) {
+    throw new Error('Configure o site geral do SharePoint ou a planilha compartilhada para o controle de usuários.');
+  }
+  let records: Array<StoredManagedUser | null>;
+  if (isSharePointUsersListConfigured) {
+    const [profiles, requests] = await Promise.all([
+      listSharePointUserProfiles(),
+      listSharePointUserRequests(),
+    ]);
+    const requestRecords: Array<StoredManagedUser | null> = [];
+    for (const request of requests) {
+      const authorId = valueText(request.createdBy?.user?.id);
+      if (!authorId) continue;
+      const authorLogin = await getSharePointUserLogin(authorId);
+      requestRecords.push(parseSharePointRequest(request, authorLogin));
+    }
+    records = [
+      ...profiles.map(parseSharePointProfile),
+      ...requestRecords,
+    ];
+  } else {
+    records = (await listWorkbookTableRows(separationWorkbookTables.users)).map(parseWorkbookRow);
+  }
   const byLogin = new Map<string, StoredManagedUser[]>();
-  rows.forEach((row) => {
-    const user = parseRow(row);
+  records.forEach((user) => {
     if (!user) return;
     const group = byLogin.get(user.loginKey) ?? [];
     group.push(user);
@@ -96,14 +180,21 @@ async function loadUniqueUsers(): Promise<StoredManagedUser[]> {
   const users: StoredManagedUser[] = [];
   for (const [loginKey, records] of byLogin) {
     const canonical = preferredRecord(records);
+    const lastSeenAt = records.reduce(
+      (latest, record) => record.lastSeenAt > latest ? record.lastSeenAt : latest,
+      canonical.lastSeenAt,
+    );
+    canonical.lastSeenAt = lastSeenAt;
     if (loginKey === initialAdminKey) {
       canonical.profile = 'Admin';
       canonical.blockedViews = [];
     }
     users.push(canonical);
-    for (const duplicate of records) {
-      if (duplicate.rowIndex !== canonical.rowIndex) {
-        await clearWorkbookTableRow(separationWorkbookTables.users, duplicate.rowIndex);
+    if (!isSharePointUsersListConfigured) {
+      for (const duplicate of records) {
+        if (duplicate.storageId !== canonical.storageId && typeof duplicate.storageId === 'number') {
+          await clearWorkbookTableRow(separationWorkbookTables.users, duplicate.storageId);
+        }
       }
     }
   }
@@ -122,25 +213,134 @@ function rowValues(user: ManagedUser): unknown[] {
   ];
 }
 
+function sharePointProfileFields(user: ManagedUser): Record<string, string> {
+  return {
+    Title: user.loginKey,
+    Login: user.login,
+    DisplayName: user.displayName,
+    Profile: user.profile,
+    BlockedViews: JSON.stringify(user.blockedViews),
+    CreatedAt: user.createdAt,
+    LastSeenAt: user.lastSeenAt,
+  };
+}
+
+function sharePointRequestFields(user: ManagedUser, createdById: string): Record<string, string> {
+  return {
+    Title: user.loginKey,
+    Login: user.login,
+    DisplayName: user.displayName,
+    CreatedById: createdById,
+    CreatedAt: user.createdAt,
+    LastSeenAt: user.lastSeenAt,
+  };
+}
+
 function publicUser(user: StoredManagedUser): ManagedUser {
-  const { rowIndex: _rowIndex, ...record } = user;
+  const { storageId: _storageId, storageKind: _storageKind, ...record } = user;
   return record;
 }
 
+async function saveStoredUser(existing: StoredManagedUser, user: ManagedUser): Promise<void> {
+  if (isSharePointUsersListConfigured) {
+    if (existing.storageKind === 'request') {
+      await createSharePointUserProfile(sharePointProfileFields(user));
+      return;
+    }
+    if (existing.storageKind !== 'profile' || typeof existing.storageId !== 'string') {
+      throw new Error('O cadastro retornou um identificador inválido para o usuário.');
+    }
+    await updateSharePointUserProfile(existing.storageId, sharePointProfileFields(user));
+    return;
+  }
+  if (existing.storageKind !== 'workbook' || typeof existing.storageId !== 'number') {
+    throw new Error('O cadastro retornou um identificador inválido para a planilha.');
+  }
+  await replaceWorkbookTableRow(separationWorkbookTables.users, existing.storageId, rowValues(user));
+}
+
+async function appendStoredUser(user: ManagedUser, createdById?: string): Promise<void> {
+  if (isSharePointUsersListConfigured) {
+    if (user.profile === 'Admin') {
+      await createSharePointUserProfile(sharePointProfileFields(user));
+    } else {
+      if (!createdById) {
+        throw new Error('Não foi possível confirmar a identidade Microsoft para registrar a solicitação de acesso.');
+      }
+      await createSharePointUserRequest(sharePointRequestFields(user, createdById));
+    }
+    return;
+  }
+  await appendWorkbookTableRow(separationWorkbookTables.users, rowValues(user));
+}
+
+async function updateSharePointUserActivity(
+  user: ManagedUser,
+  creatorId: string,
+): Promise<void> {
+  const requests = await listSharePointUserRequests();
+  for (const request of requests) {
+    const requestCreatorId = valueText(request.createdBy?.user?.id);
+    if (!requestCreatorId || requestCreatorId.toLocaleLowerCase('en-US') !== creatorId.toLocaleLowerCase('en-US')) {
+      continue;
+    }
+    const authorLogin = await getSharePointUserLogin(requestCreatorId);
+    const parsedRequest = parseSharePointRequest(request, authorLogin);
+    if (parsedRequest?.loginKey !== user.loginKey) continue;
+    await updateSharePointUserRequest(
+      request.id,
+      sharePointRequestFields(user, creatorId),
+    );
+    return;
+  }
+  await createSharePointUserRequest(sharePointRequestFields(user, creatorId));
+}
+
 export async function registerUserLogin(login: string, displayName: string): Promise<ManagedUser> {
-  if (!isSharePointWorkbookConfigured) {
-    throw new Error('O controle de usuários exige a integração com a planilha compartilhada.');
+  if (!isSharePointUsersListConfigured && !isSharePointWorkbookConfigured) {
+    throw new Error('Configure o site geral do SharePoint ou a planilha compartilhada para o controle de usuários.');
   }
   if (!initialAdminKey) {
     throw new Error('Configure VITE_INITIAL_ADMIN_LOGIN com o login do primeiro administrador antes de liberar o acesso ao sistema.');
   }
   const loginKey = normalizeLogin(login);
   if (!loginKey) throw new Error('A conta Microsoft não retornou um login válido.');
+  const account = isSharePointUsersListConfigured ? await getSharePointAccount() : null;
+  if (isSharePointUsersListConfigured && !account?.localAccountId) {
+    throw new Error('Não foi possível confirmar a identidade Microsoft para registrar a solicitação de acesso.');
+  }
 
   const users = await loadUniqueUsers();
   const existing = users.find((user) => user.loginKey === loginKey);
   const now = new Date().toISOString();
   if (existing) {
+    if (isSharePointUsersListConfigured && existing.storageKind === 'request') {
+      if (typeof existing.storageId !== 'string' || !account?.localAccountId) {
+        throw new Error('O cadastro retornou um identificador inválido para a solicitação de acesso.');
+      }
+      const updatedRequest: ManagedUser = {
+        ...publicUser(existing),
+        login: login.trim(),
+        displayName: displayName.trim() || existing.displayName,
+        lastSeenAt: now,
+      };
+      await updateSharePointUserRequest(
+        existing.storageId,
+        sharePointRequestFields(updatedRequest, account.localAccountId),
+      );
+      return updatedRequest;
+    }
+    if (isSharePointUsersListConfigured && loginKey !== initialAdminKey) {
+      if (!account?.localAccountId) {
+        throw new Error('Não foi possível confirmar a identidade Microsoft para atualizar o último acesso.');
+      }
+      const activeUser = {
+        ...publicUser(existing),
+        lastSeenAt: now,
+      };
+      await updateSharePointUserActivity(activeUser, account.localAccountId);
+      return activeUser;
+    }
     const next: ManagedUser = {
       ...publicUser(existing),
       login: login.trim(),
@@ -149,7 +349,10 @@ export async function registerUserLogin(login: string, displayName: string): Pro
       blockedViews: loginKey === initialAdminKey ? [] : existing.blockedViews,
       lastSeenAt: now,
     };
-    await replaceWorkbookTableRow(separationWorkbookTables.users, existing.rowIndex, rowValues(next));
+    await saveStoredUser(existing, next);
+    if (isSharePointUsersListConfigured && account?.localAccountId) {
+      await updateSharePointUserActivity(next, account.localAccountId);
+    }
     return next;
   }
 
@@ -162,16 +365,47 @@ export async function registerUserLogin(login: string, displayName: string): Pro
     createdAt: now,
     lastSeenAt: now,
   };
-  await appendWorkbookTableRow(separationWorkbookTables.users, rowValues(newUser));
+  try {
+    await appendStoredUser(newUser, account?.localAccountId);
+  } catch (error) {
+    let concurrentUser: StoredManagedUser | undefined;
+    try {
+      concurrentUser = (await loadUniqueUsers()).find((user) => user.loginKey === loginKey);
+    } catch {
+      throw error;
+    }
+    if (!concurrentUser) throw error;
+    const concurrentUpdate: ManagedUser = {
+      ...publicUser(concurrentUser),
+      login: newUser.login,
+      displayName: newUser.displayName,
+      lastSeenAt: now,
+    };
+    if (isSharePointUsersListConfigured && concurrentUser.storageKind === 'request') {
+      if (typeof concurrentUser.storageId !== 'string' || !account?.localAccountId) {
+        throw new Error('O cadastro retornou um identificador inválido para a solicitação de acesso.');
+      }
+      await updateSharePointUserRequest(
+        concurrentUser.storageId,
+        sharePointRequestFields(concurrentUpdate, account.localAccountId),
+      );
+      return concurrentUpdate;
+    }
+    await saveStoredUser(concurrentUser, concurrentUpdate);
+    return concurrentUpdate;
+  }
 
+  if (isSharePointUsersListConfigured && loginKey === initialAdminKey && account?.localAccountId) {
+    await updateSharePointUserActivity(newUser, account.localAccountId);
+  }
   const canonical = (await loadUniqueUsers()).find((user) => user.loginKey === loginKey);
   if (!canonical) throw new Error('O login foi registrado, mas não foi possível confirmar o perfil de acesso.');
   return publicUser(canonical);
 }
 
 export async function listManagedUsers(): Promise<ManagedUser[]> {
-  if (!isSharePointWorkbookConfigured) {
-    throw new Error('O controle de usuários exige a integração com a planilha compartilhada.');
+  if (!isSharePointUsersListConfigured && !isSharePointWorkbookConfigured) {
+    throw new Error('Configure o site geral do SharePoint ou a planilha compartilhada para o controle de usuários.');
   }
   return (await loadUniqueUsers()).map(publicUser);
 }
@@ -181,8 +415,8 @@ export async function saveManagedUserAccess(
   profile: UserProfile,
   blockedViews: ManagedViewId[],
 ): Promise<ManagedUser> {
-  if (!isSharePointWorkbookConfigured) {
-    throw new Error('O controle de usuários exige a integração com a planilha compartilhada.');
+  if (!isSharePointUsersListConfigured && !isSharePointWorkbookConfigured) {
+    throw new Error('Configure o site geral do SharePoint ou a planilha compartilhada para o controle de usuários.');
   }
   if (!USER_PROFILES.includes(profile)) throw new Error('O perfil informado não é válido.');
   const normalizedLoginKey = normalizeLogin(loginKey);
@@ -209,6 +443,6 @@ export async function saveManagedUserAccess(
     profile: savedProfile,
     blockedViews: savedBlockedViews,
   };
-  await replaceWorkbookTableRow(separationWorkbookTables.users, existing.rowIndex, rowValues(updated));
+  await saveStoredUser(existing, updated);
   return updated;
 }

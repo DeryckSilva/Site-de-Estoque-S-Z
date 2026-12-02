@@ -50,7 +50,7 @@ import { EQUIPMENT_ITEMS } from './data/initialData';
 import {
   beginSharePointSignIn,
   beginSharePointSignOut,
-  isSharePointWorkbookConfigured,
+  isSharePointUserAccessConfigured,
   restoreSharePointUserAccessSession,
 } from './services/sharePointWorkbook';
 import { registerUserLogin } from './services/userAccessService';
@@ -1156,7 +1156,7 @@ function getInitialView(): string {
   if (view === 'mapa-ao-vivo') return 'mapeamento_ao_vivo';
   if (view === 'separacao-de-pedidos') return 'separacao_producao';
   if (view === 'suporte-n2') return 'suporte_n2';
-  if (view === 'controle-usuarios' && isSharePointWorkbookConfigured) return 'controle_usuarios';
+  if (view === 'controle-usuarios' && isSharePointUserAccessConfigured) return 'controle_usuarios';
   return 'ordens_producao';
 }
 
@@ -1180,10 +1180,10 @@ export default function App() {
   const [currentView, setCurrentView] = useState<string>(getInitialView);
   const isPublicSignatureRoute = new URLSearchParams(window.location.search).get('view') === 'assinatura';
   const [sharePointSessionReady, setSharePointSessionReady] = useState(
-    !isSharePointWorkbookConfigured || isPublicSignatureRoute,
+    !isSharePointUserAccessConfigured || isPublicSignatureRoute,
   );
   const [checkingSharePointSession, setCheckingSharePointSession] = useState(
-    isSharePointWorkbookConfigured && !isPublicSignatureRoute,
+    isSharePointUserAccessConfigured && !isPublicSignatureRoute,
   );
   const [signingInToSharePoint, setSigningInToSharePoint] = useState(false);
   const [signingOutFromSharePoint, setSigningOutFromSharePoint] = useState(false);
@@ -1202,7 +1202,7 @@ export default function App() {
   const [stockTab, setStockTab] = useState('manage');
   const isPickupKiosk = currentView === 'retirada_interativa';
   const allowedViews = useMemo<string[]>(() => {
-    if (!isSharePointWorkbookConfigured) {
+    if (!isSharePointUserAccessConfigured) {
       return USER_ACCESS_GROUPS.flatMap((group) => group.views.map(({ id }) => id))
         .filter((viewId) => viewId !== 'controle_usuarios');
     }
@@ -1212,7 +1212,7 @@ export default function App() {
   }, [managedUser]);
 
   const navigateToView = (viewId: string) => {
-    if (isSharePointWorkbookConfigured && !allowedViews.some((allowedView) => allowedView === viewId)) return;
+    if (isSharePointUserAccessConfigured && !allowedViews.some((allowedView) => allowedView === viewId)) return;
     setCurrentView(viewId);
     const url = new URL(window.location.href);
     if (viewId === 'mapeamento_ao_vivo') url.searchParams.set('view', 'mapa-ao-vivo');
@@ -1291,7 +1291,7 @@ export default function App() {
   }
 
   useEffect(() => {
-    if (!isSharePointWorkbookConfigured || isPublicSignatureRoute) {
+    if (!isSharePointUserAccessConfigured || isPublicSignatureRoute) {
       setCheckingSharePointSession(false);
       setSharePointSessionReady(true);
       return;
@@ -1344,7 +1344,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (!isSharePointWorkbookConfigured || !sharePointSessionReady || !managedUser) return;
+    if (!isSharePointUserAccessConfigured || !sharePointSessionReady || !managedUser) return;
     if (allowedViews.includes(currentView)) return;
     if (allowedViews.length) setCurrentView(allowedViews[0]);
   }, [allowedViews, currentView, managedUser, sharePointSessionReady]);
@@ -1391,7 +1391,7 @@ export default function App() {
     return <PickupSignaturePage />;
   }
 
-  if (isSharePointWorkbookConfigured && !sharePointSessionReady) {
+  if (isSharePointUserAccessConfigured && !sharePointSessionReady) {
     return (
       <main className="relative flex min-h-screen overflow-hidden bg-[#041a36] text-white">
         <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
@@ -1465,7 +1465,7 @@ export default function App() {
     );
   }
 
-  if (isSharePointWorkbookConfigured && managedUser?.profile === 'Pendente') {
+  if (isSharePointUserAccessConfigured && managedUser?.profile === 'Pendente') {
     return (
       <main className="flex min-h-screen items-center justify-center bg-slate-100 p-6">
         <section className="w-full max-w-lg space-y-4 rounded-xl border border-amber-200 bg-white p-6 shadow-sm">
@@ -1498,7 +1498,7 @@ export default function App() {
     );
   }
 
-  if (isSharePointWorkbookConfigured && managedUser && !allowedViews.includes(currentView)) {
+  if (isSharePointUserAccessConfigured && managedUser && !allowedViews.includes(currentView)) {
     return (
       <main className="flex min-h-screen items-center justify-center bg-slate-100 p-6">
         <p className="rounded-lg border border-slate-200 bg-white px-5 py-4 text-sm text-slate-600">Abrindo a primeira área liberada para seu perfil...</p>
@@ -1552,7 +1552,7 @@ export default function App() {
             <span>Produção e Logística</span>
             <ChevronRight className="h-3 w-3 text-gray-300" />
             <span className="font-semibold text-slate-800">{getBreadcrumb()}</span>
-            {isSharePointWorkbookConfigured && sharePointSessionReady && !isPickupKiosk && (
+            {isSharePointUserAccessConfigured && sharePointSessionReady && !isPickupKiosk && (
               <>
                 <button
                   type="button"
