@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
-import { AlertCircle, ChevronDown, ChevronRight, Download, LoaderCircle } from 'lucide-react';
+import { ChevronDown, ChevronRight, Download, LoaderCircle } from 'lucide-react';
 import { listCompletedProductionSeparations } from '../../services/productionSeparationService';
 import { isSharePointWorkbookConfigured } from '../../services/sharePointWorkbook';
 import { loadOrderClientLookup, normalizeOrderNumberForLookup } from '../../services/googleSheetOrders';
 import type { CompletedProductionSeparation, SeparatedEquipment } from '../../types/productionSeparation';
 import { downloadSeparationHistoryExcel } from '../../utils/productionSeparationExcel';
+import { ErrorToast } from '../notifications/ToastNotifications';
 
 const UNIT_COLUMNS: Array<{ key: keyof SeparatedEquipment; label: string }> = [
   { key: 'equipmentType', label: 'Equipamento' },
@@ -166,17 +167,9 @@ export function ProductionSeparationHistoryPanel() {
       </div>
 
       {errorMessage && (
-        <div role="alert" className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">
-          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-          <span>{errorMessage}</span>
-        </div>
+        <ErrorToast message={errorMessage} />
       )}
-      {clientLookupError && (
-        <div role="alert" className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
-          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-          <span>{clientLookupError}</span>
-        </div>
-      )}
+      {clientLookupError && <ErrorToast message={clientLookupError} />}
 
       <div className="w-full min-w-0 overflow-x-auto rounded-lg border border-slate-200">
         <table className="w-full min-w-[900px] table-fixed border-collapse text-left text-sm">

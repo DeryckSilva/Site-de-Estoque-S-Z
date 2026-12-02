@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
-import { AlertCircle, Download, LoaderCircle } from 'lucide-react';
+import { Download, LoaderCircle } from 'lucide-react';
 import { listProductionEquipmentSwaps } from '../../services/productionSeparationService';
 import { isSharePointWorkbookConfigured } from '../../services/sharePointWorkbook';
 import { loadOrderClientLookup, normalizeOrderNumberForLookup } from '../../services/googleSheetOrders';
 import type { ProductionEquipmentSwap } from '../../types/productionSeparation';
 import { downloadEquipmentSwapHistoryExcel } from '../../utils/productionSeparationExcel';
+import { ErrorToast } from '../notifications/ToastNotifications';
 
 function normalize(value: string): string {
   return value.trim().toLocaleLowerCase('pt-BR');
@@ -148,17 +149,9 @@ export function ProductionEquipmentSwapHistoryPanel() {
       </div>
 
       {errorMessage && (
-        <div role="alert" className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">
-          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-          <span>{errorMessage}</span>
-        </div>
+        <ErrorToast message={errorMessage} />
       )}
-      {clientLookupError && (
-        <div role="alert" className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
-          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-          <span>{clientLookupError}</span>
-        </div>
-      )}
+      {clientLookupError && <ErrorToast message={clientLookupError} />}
 
       <div className="overflow-x-auto rounded-lg border border-slate-200">
         <table className="w-full min-w-[900px] border-collapse text-left text-sm">

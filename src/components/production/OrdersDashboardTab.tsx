@@ -22,6 +22,7 @@ import { BaseOrder } from '../../types/orders';
 import { ProductionOrder } from '../../types/production';
 import { STORAGE_KEYS } from '../../services/productionSyncService';
 import { readPanelProductionOrders } from '../../services/productionOrdersService';
+import { ErrorToast } from '../notifications/ToastNotifications';
 
 const PENDING_ORDERS_KEY = 'kiraso_pending_ops';
 const REFRESH_INTERVAL_KEY = 'kiraso_orders_dashboard_refresh_interval';
@@ -397,7 +398,7 @@ export function OrdersDashboardTab() {
         <div className="flex min-w-[220px] flex-1 items-center gap-2.5">
           <span className={`relative flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${isRefreshing ? 'bg-blue-50 text-blue-600' : 'bg-slate-50 text-blue-600'}`}>
             <Activity className="h-4 w-4" />
-            <span className={`absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full border-2 border-white ${syncError ? 'bg-red-500' : isRefreshing ? 'animate-pulse bg-blue-500' : isPaused ? 'bg-amber-400' : 'bg-emerald-500'}`} />
+            <span className={`absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full border-2 border-white ${syncError ? 'bg-amber-500' : isRefreshing ? 'animate-pulse bg-blue-500' : isPaused ? 'bg-amber-400' : 'bg-emerald-500'}`} />
           </span>
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-1.5">
@@ -406,9 +407,10 @@ export function OrdersDashboardTab() {
                 {isPaused ? 'Pausado' : `Automático (${refreshInterval / 60} min)`}
               </span>
             </div>
-            <p aria-live="polite" className={`mt-0.5 text-[10px] ${syncError ? 'text-red-600' : 'text-slate-500'}`}>
-              {syncError || `Última sincronização: ${lastSyncAt ? formatTimestamp(lastSyncAt) : 'aguardando'} · ${isPaused ? 'Atualização pausada' : isRefreshing ? 'Atualizando agora...' : `Próxima em ${countdownLabel}`}`}
+            <p aria-live="polite" className="mt-0.5 text-[10px] text-slate-500">
+              {`Última sincronização: ${lastSyncAt ? formatTimestamp(lastSyncAt) : 'aguardando'} · ${isPaused ? 'Atualização pausada' : isRefreshing ? 'Atualizando agora...' : `Próxima em ${countdownLabel}`}`}
             </p>
+            {syncError && <ErrorToast message={syncError} />}
           </div>
         </div>
 
@@ -500,7 +502,7 @@ export function OrdersDashboardTab() {
                   {syncHistory.map((entry) => (
                     <li key={entry.id} className="flex items-center justify-between gap-4 px-5 py-3">
                       <div>
-                        <p className={`text-xs font-semibold ${entry.status === 'error' ? 'text-red-700' : 'text-slate-800'}`}>
+                        <p className="text-xs font-semibold text-slate-700">
                           {entry.status === 'error' ? 'Falha na sincronização' : 'Sincronização concluída'}
                         </p>
                         <p className="mt-0.5 text-[11px] text-slate-500">

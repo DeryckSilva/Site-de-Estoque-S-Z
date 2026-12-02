@@ -46,6 +46,7 @@ import { PickupSignaturePage } from './components/production/PickupSignaturePage
 import { PickupKioskTab } from './components/production/PickupKioskTab';
 import { ProductionEquipmentSupportPanel } from './components/production/ProductionEquipmentSupportPanel';
 import { UserAccessControlPanel } from './components/admin/UserAccessControlPanel';
+import { ErrorToast } from './components/notifications/ToastNotifications';
 import { EQUIPMENT_ITEMS } from './data/initialData';
 import {
   beginSharePointSignIn,
@@ -1432,9 +1433,7 @@ export default function App() {
             </p>
 
             {sharePointLoginError && (
-              <div role="alert" className="mt-5 rounded-lg border border-red-300/25 bg-red-400/10 p-3 text-xs leading-5 text-red-100">
-                {sharePointLoginError}
-              </div>
+              <ErrorToast message={sharePointLoginError} />
             )}
 
             <button
@@ -1476,7 +1475,7 @@ export default function App() {
           <p className="text-sm text-slate-600">
             O login {managedUser.login} foi registrado. Um administrador precisa atribuir seu perfil antes do acesso às áreas do sistema.
           </p>
-          {userAccessRefreshError && <p role="alert" className="text-sm text-red-700">{userAccessRefreshError}</p>}
+          {userAccessRefreshError && <ErrorToast message={userAccessRefreshError} />}
           <button
             type="button"
             disabled={refreshingUserAccess}
@@ -1579,9 +1578,7 @@ export default function App() {
                   {signingOutFromSharePoint ? 'Saindo...' : 'Deslogar'}
                 </button>
                 {sharePointLogoutError && (
-                  <span role="alert" className="max-w-56 truncate text-red-600" title={sharePointLogoutError}>
-                    {sharePointLogoutError}
-                  </span>
+                  <ErrorToast message={sharePointLogoutError} />
                 )}
               </>
             )}
@@ -1592,9 +1589,7 @@ export default function App() {
         <main className="flex-1 overflow-y-auto p-4 sm:p-6">
           <div className="mx-auto max-w-[1700px]">
             {userAccessRefreshError && (
-              <p role="alert" className="mb-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">
-                Não foi possível atualizar as permissões. {userAccessRefreshError}
-              </p>
+              <ErrorToast message={`Não foi possível atualizar as permissões. ${userAccessRefreshError}`} />
             )}
             {/* Painel principal de pedidos */}
             {currentView === 'ordens_producao' && (

@@ -5,12 +5,12 @@ import {
   Package,
   Layers,
   FileSpreadsheet,
-  AlertCircle,
   Hash,
   Zap,
 } from 'lucide-react';
 import { ProductionOrder } from '../../types/production';
 import { giveOrderBaixa, FinalizeBaixaParams } from '../../services/attendedOrdersService';
+import { ErrorToast } from '../notifications/ToastNotifications';
 
 interface FinalizeBaixaModalProps {
   isOpen: boolean;
@@ -225,10 +225,7 @@ export function FinalizeBaixaModal({ isOpen, onClose, order, onSuccess }: Finali
         {/* Form Body */}
         <form onSubmit={handleSubmit} className="p-5 space-y-4 text-xs">
           {errorMsg && (
-            <div className="rounded-lg bg-red-50 p-2.5 text-red-700 text-xs flex items-center gap-2 border border-red-200">
-              <AlertCircle className="h-4 w-4 shrink-0" />
-              <span>{errorMsg}</span>
-            </div>
+            <ErrorToast message={errorMsg} />
           )}
 
           {/* Sync indicator bar */}

@@ -176,6 +176,19 @@ export const separationWorkbookTables = {
       'updated_at',
     ],
   },
+  supportRequests: {
+    name: 'SolicitacoesSuporteN2',
+    sheetName: 'SolicitacoesSuporteN2',
+    columns: [
+      'id',
+      'serial_number',
+      'order_number',
+      'equipment_type',
+      'reason',
+      'requested_by',
+      'requested_on',
+    ],
+  },
   users: {
     name: 'ControleUsuarios',
     sheetName: 'ControleUsuarios',

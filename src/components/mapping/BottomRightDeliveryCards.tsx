@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { EquipmentItem, SemPedidoEntry, EquipmentDeliveryEntry, OrderItem } from '../../types/mapping';
 import { Plus, Trash2, Layers, AlertCircle } from 'lucide-react';
+import { ErrorToast } from '../notifications/ToastNotifications';
 
 interface BottomRightDeliveryCardsProps {
   equipmentItems: EquipmentItem[];
@@ -368,7 +369,7 @@ export const BottomRightDeliveryCards: React.FC<BottomRightDeliveryCardsProps> =
                         {orders.map((order) => <option key={order.id} value={order.id}>{order.numPed} · {order.cliente} · {order.quantidade} un.</option>)}
                       </select>
                     </div>
-                    {addError && <p className="text-[10px] font-semibold text-red-700">{addError}</p>}
+                    {addError && <ErrorToast message={addError} />}
                     <div className="flex justify-end gap-1.5 pt-1">
                       <button
                         type="button"

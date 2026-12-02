@@ -6,6 +6,7 @@ import type { ProductionOrder } from '../../types/production';
 import type { InventoryEntry, MovementKind, StockMovement, Unit, WmsData } from '../../types/wms';
 import { DEFAULT_WAREHOUSE_LAYOUT } from '../../types/wms';
 import { sharedWmsClient } from '../../services/sharedWmsStore';
+import { ErrorToast } from '../notifications/ToastNotifications';
 
 const STORAGE_KEY = 'kiraso_wms_inventory_v2';
 const SEED_VERSION_KEY = 'kiraso_wms_inventory_seed_version';
@@ -779,7 +780,7 @@ function LegacyLiveStockMap({ data, onBack }: { data: WmsData; onBack?: () => vo
           </div>
         </header>
 
-        {fullscreenError && <p role="alert" className="rounded border border-rose-400/40 bg-rose-950/50 px-3 py-2 text-xs text-rose-200">{fullscreenError}</p>}
+        {fullscreenError && <ErrorToast message={fullscreenError} />}
 
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
           {[

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { AlertCircle, Archive, ClipboardList, Copy, FileSpreadsheet, LoaderCircle, LogIn, Search, Save } from 'lucide-react';
+import { Archive, ClipboardList, Copy, FileSpreadsheet, LoaderCircle, LogIn, Search, Save } from 'lucide-react';
 import {
   createProductionSeparation,
   finalizeProductionSeparation,
@@ -32,6 +32,7 @@ import { copyRowsToClipboard } from '../../utils/productionSeparationExcel';
 import { ProductionSeparationHistoryPanel } from './ProductionSeparationHistoryPanel';
 import { ProductionEquipmentSwapPanel } from './ProductionEquipmentSwapPanel';
 import { ProductionEquipmentSwapHistoryPanel } from './ProductionEquipmentSwapHistoryPanel';
+import { ErrorToast } from '../notifications/ToastNotifications';
 
 const CURRENT_SEQUENCE_ID = '00000000-0000-4000-8000-000000000001';
 const MANUAL_MODE_VALUE = '__manual_separation__';
@@ -860,20 +861,13 @@ export function ProductionSeparationTab() {
         <p className="text-xs text-slate-500">Não há pedidos pendentes para separar no Painel.</p>
       )}
       {errorMessage && (
-        <div role="alert" className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">
-          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-          <span>{errorMessage}</span>
-          {sequenceConflict && (
-            <button
-              type="button"
-              disabled={saving || finalizing}
-              onClick={() => void handleReloadLatestSequence()}
-              className="ml-auto shrink-0 rounded border border-red-300 bg-white px-2 py-1 text-xs font-semibold text-red-800 hover:bg-red-100 disabled:opacity-60"
-            >
-              Carregar versão da planilha
-            </button>
-          )}
-        </div>
+        <ErrorToast
+          message={errorMessage}
+          action={sequenceConflict ? {
+            label: 'Carregar versão da planilha',
+            onClick: () => void handleReloadLatestSequence(),
+          } : undefined}
+        />
       )}
       {notice && <p className="rounded-lg bg-slate-100 px-3 py-2 text-sm text-slate-700">{notice}</p>}
 

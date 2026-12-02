@@ -13,6 +13,7 @@ import {
   Layers,
 } from 'lucide-react';
 import { ORDERS_DATABASE, autoDetectEquipmentItem } from '../../data/ordersDatabase';
+import { ErrorToast } from '../notifications/ToastNotifications';
 
 interface BottomLeftOrdersTableProps {
   orders: OrderItem[];
@@ -457,7 +458,7 @@ export const BottomLeftOrdersTable: React.FC<BottomLeftOrdersTableProps> = ({
                         <button type="button" onClick={() => { const ok = onAddDelivery(destinationItemId, Math.min(destinationQuantity, remainingQty), ord.numPed, ord.id); if (ok) { setDestinationError(''); setDestinationQuantity(Math.max(1, remainingQty - destinationQuantity)); } else setDestinationError('A soma das peças destinadas não pode passar da quantidade do pedido.'); }} className="rounded bg-emerald-700 px-1.5 py-1 text-[10px] font-bold text-white">Adicionar</button>
                       </div>
                       <p className="mt-1 text-[9px] text-slate-600">Restam {remainingQty} peça(s) para este pedido.</p>
-                      {destinationError && <p className="text-[9px] font-semibold text-red-700">{destinationError}</p>}
+                      {destinationError && <ErrorToast message={destinationError} />}
                     </div>}
                     </div>
                   </td>

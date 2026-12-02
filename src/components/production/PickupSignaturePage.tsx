@@ -3,6 +3,7 @@ import { ArrowLeft, CheckCircle2, Eraser, Handshake, PackageCheck, PenLine } fro
 import type { CapturedSignature, PickupSignatureRequest } from '../../types/pickupSignature';
 import { loadPickupSignatures, savePickupSignature, watchPickupSignatures } from '../../services/pickupSignatureService';
 import { sharedPickupClient } from '../../services/pickupSignatureStore';
+import { ErrorToast } from '../notifications/ToastNotifications';
 
 function SignaturePad({ onChange }: { onChange: (image: string) => void }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -200,7 +201,10 @@ export function PickupSignaturePage() {
           {loading ? (
             <div className="py-16 text-center text-sm text-slate-500">Carregando comprovante…</div>
           ) : !request ? (
-            <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-5 text-sm text-red-800">{error}</div>
+            <>
+              <ErrorToast message={error} />
+              <div className="py-16 text-center text-sm text-slate-500">Comprovante indisponível.</div>
+            </>
           ) : (
             <div className="space-y-5">
               <div className="grid gap-3 lg:grid-cols-[minmax(0,1.35fr)_minmax(220px,0.65fr)]">
@@ -283,7 +287,7 @@ export function PickupSignaturePage() {
                 </section>
               )}
 
-              {error && <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-800">{error}</div>}
+              {error && <ErrorToast message={error} />}
               {success && <div role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-xs font-medium text-emerald-800">{success}</div>}
 
               <div className="border-t border-slate-200 pt-3 text-center text-[10px] text-slate-500">

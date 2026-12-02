@@ -12,6 +12,7 @@ import { STORAGE_KEYS } from '../../services/productionSyncService';
 import { loadAttendedOrderNumbers, loadOrdersFromGoogleSheet } from '../../services/googleSheetOrders';
 import { EQUIPMENT_ITEMS } from '../../data/initialData';
 import { sharedPickupClient } from '../../services/pickupSignatureStore';
+import { ErrorToast } from '../notifications/ToastNotifications';
 import {
   printPickupLabelWithNetworkZebra,
   printPickupLabelWithZebra,
@@ -390,11 +391,9 @@ export function PickupSignatureTab() {
       </header>
 
       {error && (
-        <div role="alert" className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-800">
-          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-          <span>{error}</span>
-        </div>
+        <ErrorToast message={error} />
       )}
+      {printError && <ErrorToast message={printError} />}
 
       {!sharedPickupClient && (
         <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
@@ -541,9 +540,6 @@ export function PickupSignatureTab() {
                   {isPrintingLabel ? 'Enviando para Zebra...' : 'Imprimir etiqueta Zebra (Wi-Fi · ZEBRA-ZD)'}
                 </button>
               </div>
-              {printError && (
-                <p role="alert" className="max-w-sm text-center text-xs text-red-700">{printError}</p>
-              )}
               {printSuccess && (
                 <p role="status" className="max-w-sm text-center text-xs text-emerald-700">{printSuccess}</p>
               )}

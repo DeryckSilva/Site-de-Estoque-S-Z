@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowRight, CalendarDays, CheckCircle2, ClipboardList, Package, RefreshCw, Search, TriangleAlert } from 'lucide-react';
+import { ArrowRight, CalendarDays, CheckCircle2, ClipboardList, Package, RefreshCw, Search } from 'lucide-react';
 import type { PickupSignatureRequest } from '../../types/pickupSignature';
 import { loadPickupSignatureList, watchPickupSignatures } from '../../services/pickupSignatureService';
 import { sharedPickupClient } from '../../services/pickupSignatureStore';
+import { ErrorToast } from '../notifications/ToastNotifications';
 
 function normalizeSearch(value: string): string {
   return value.toLocaleLowerCase('pt-BR').normalize('NFD').replace(/[\u0300-\u036f]/g, '');
@@ -141,10 +142,7 @@ export function PickupKioskTab() {
         </div>
 
         {error && (
-          <div role="alert" className="mb-4 flex items-start gap-3 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">
-            <TriangleAlert className="mt-0.5 h-5 w-5 shrink-0" />
-            <span>{error}</span>
-          </div>
+          <ErrorToast message={error} />
         )}
 
         <div aria-live="polite">

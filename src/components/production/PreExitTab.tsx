@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, ClipboardList, MapPin, Plus, Trash2 } from 'lucide-react';
+import { ClipboardList, MapPin, Plus, Trash2 } from 'lucide-react';
 import { WMS_INITIAL_STOCK } from '../../data/wmsSeed';
 import { sharedWmsClient } from '../../services/sharedWmsStore';
 import type { InventoryEntry, Unit, WmsData } from '../../types/wms';
+import { ErrorToast } from '../notifications/ToastNotifications';
 
 const WMS_STORAGE_KEY = 'kiraso_wms_inventory_v2';
 
@@ -225,10 +226,7 @@ export function PreExitTab() {
       </div>
 
       {inventoryError && (
-        <div role="alert" className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
-          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-          <span>{inventoryError}</span>
-        </div>
+        <ErrorToast message={inventoryError} />
       )}
 
       <section className="rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
@@ -278,7 +276,7 @@ export function PreExitTab() {
           </button>
         </div>
         {selectedMaterial?.unit === 'UN' && Number(quantityInput.replace(',', '.')) % 1 !== 0 && (
-          <p className="mt-2 text-xs text-red-600">Informe uma quantidade inteira para itens em unidades.</p>
+          <ErrorToast message="Informe uma quantidade inteira para itens em unidades." />
         )}
       </section>
 
@@ -366,13 +364,10 @@ export function PreExitTab() {
                       </div>
                     </>
                   ) : (
-                    <p className="text-xs text-red-600">Nenhuma posição com saldo disponível para este material.</p>
+                    <ErrorToast message={`Nenhuma posição com saldo disponível para ${line.itemName}.`} />
                   )}
                   {shortage > 0 && (
-                    <p className="mt-3 flex items-center gap-1.5 rounded-md bg-red-50 px-3 py-2 text-xs text-red-700">
-                      <AlertTriangle className="h-4 w-4 shrink-0" />
-                      Faltam {formatQuantity(shortage, line.unit)} para completar a separação.
-                    </p>
+                    <ErrorToast message={`Faltam ${formatQuantity(shortage, line.unit)} de ${line.itemName} para completar a separação.`} />
                   )}
                 </div>
               </article>

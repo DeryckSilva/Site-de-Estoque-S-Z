@@ -77,6 +77,16 @@ export type NewProductionEquipmentSwap = Omit<ProductionEquipmentSwap, 'id' | 'c
 
 export type EquipmentSupportStatus = 'Pendente' | 'Em análise' | 'Aprovado' | 'Reprovado';
 
+export interface ProductionEquipmentSupportRequest {
+  id: string;
+  serialNumber: string;
+  orderNumber: string;
+  equipmentType: string;
+  reason: string;
+  requestedBy: string;
+  requestedOn: string;
+}
+
 export interface ProductionEquipmentSupportDiagnosis {
   id: string;
   swapId: string;

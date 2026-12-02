@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { AlertCircle, LoaderCircle, RefreshCw, Save, UsersRound } from 'lucide-react';
+import { LoaderCircle, RefreshCw, Save, UsersRound } from 'lucide-react';
+import { ErrorToast } from '../notifications/ToastNotifications';
 import { listManagedUsers, saveManagedUserAccess } from '../../services/userAccessService';
 import {
   PROFILE_DEFAULT_VIEWS,
@@ -109,9 +110,7 @@ export function UserAccessControlPanel({ currentLogin }: { currentLogin: string 
       </header>
 
       {errorMessage && (
-        <div role="alert" className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">
-          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" /><span>{errorMessage}</span>
-        </div>
+        <ErrorToast message={errorMessage} />
       )}
       {notice && <p role="status" className="rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800">{notice}</p>}
 

@@ -13,6 +13,7 @@ import type {
   CompletedProductionSeparation,
   NewProductionEquipmentSwap,
   ProductionEquipmentSupportDiagnosis,
+  ProductionEquipmentSupportRequest,
   ProductionEquipmentSwap,
   ProductionSeparationRecord,
   SeparationOrderDetails,
@@ -24,6 +25,7 @@ const LOCAL_CURRENT_KEY = 'kiraso_production_separation_current';
 const LOCAL_HISTORY_KEY = 'kiraso_production_separation_history';
 const LOCAL_SWAPS_KEY = 'kiraso_production_equipment_swaps';
 const LOCAL_SUPPORT_KEY = 'kiraso_production_equipment_support_n2';
+const LOCAL_SUPPORT_REQUESTS_KEY = 'kiraso_production_equipment_support_requests_n2';
 const LEGACY_HISTORY_SHEET = 'BD';
 const LEGACY_HISTORY_CACHE_MS = 15_000;
 const MAX_EXCEL_CELL_LENGTH = 32_767;
@@ -1461,4 +1463,55 @@ export async function saveProductionEquipmentSupportDiagnosis(
     await appendWorkbookTableRow(separationWorkbookTables.support, values);
   }
   return diagnosis;
+}
+
+export async function listProductionEquipmentSupportRequests(): Promise<ProductionEquipmentSupportRequest[]> {
+  if (!isSharePointWorkbookConfigured) {
+    return readLocalRows<ProductionEquipmentSupportRequest[]>(LOCAL_SUPPORT_REQUESTS_KEY, []);
+  }
+  const rows = await listWorkbookTableRows(separationWorkbookTables.supportRequests);
+  return rows
+    .filter((row) => cellText(cellValue(row.values[0], 0)) !== '')
+    .map((row) => {
+      const values = row.values[0];
+      return {
+        id: cellText(cellValue(values, 0)),
+        serialNumber: cellText(cellValue(values, 1)),
+        orderNumber: cellText(cellValue(values, 2)),
+        equipmentType: cellText(cellValue(values, 3)),
+        reason: cellText(cellValue(values, 4)),
+        requestedBy: cellText(cellValue(values, 5)),
+        requestedOn: cellText(cellValue(values, 6)),
+      };
+    });
+}
+
+export async function saveProductionEquipmentSupportRequest(
+  request: ProductionEquipmentSupportRequest,
+): Promise<ProductionEquipmentSupportRequest> {
+  if (!isSharePointWorkbookConfigured) {
+    const requests = readLocalRows<ProductionEquipmentSupportRequest[]>(LOCAL_SUPPORT_REQUESTS_KEY, []);
+    writeLocalRows(LOCAL_SUPPORT_REQUESTS_KEY, [
+      request,
+      ...requests.filter((item) => item.id !== request.id),
+    ]);
+    return request;
+  }
+  const rows = await listWorkbookTableRows(separationWorkbookTables.supportRequests);
+  const existing = rows.find((row) => cellText(cellValue(row.values[0], 0)) === request.id);
+  const values = [
+    request.id,
+    request.serialNumber,
+    request.orderNumber,
+    request.equipmentType,
+    request.reason,
+    request.requestedBy,
+    request.requestedOn,
+  ];
+  if (existing) {
+    await replaceWorkbookTableRow(separationWorkbookTables.supportRequests, existing.index, values);
+  } else {
+    await appendWorkbookTableRow(separationWorkbookTables.supportRequests, values);
+  }
+  return request;
 }

@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { AlertCircle, Copy, LoaderCircle, Repeat2 } from 'lucide-react';
+import { Copy, LoaderCircle, Repeat2 } from 'lucide-react';
 import {
   createProductionEquipmentSwap,
   lookupProductionEquipmentForSwap,
@@ -7,6 +7,7 @@ import {
 import { isSharePointWorkbookConfigured } from '../../services/sharePointWorkbook';
 import type { EquipmentSwapComponent } from '../../types/productionSeparation';
 import { copyRowsToClipboard } from '../../utils/productionSeparationExcel';
+import { ErrorToast } from '../notifications/ToastNotifications';
 
 function localDate(): string {
   const now = new Date();
@@ -153,11 +154,9 @@ export function ProductionEquipmentSwapPanel() {
       </header>
 
       {errorMessage && (
-        <div role="alert" className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">
-          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-          <span>{errorMessage}</span>
-        </div>
+        <ErrorToast message={errorMessage} />
       )}
+      {lookupError && <ErrorToast message={lookupError} />}
       {notice && <p role="status" className="rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800">{notice}</p>}
 
       <form onSubmit={handleSubmit} className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
