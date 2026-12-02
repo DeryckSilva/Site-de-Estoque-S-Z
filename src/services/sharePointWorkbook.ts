@@ -10,6 +10,7 @@ const clientId = import.meta.env.VITE_ENTRA_CLIENT_ID?.trim();
 const workbookShareUrl = import.meta.env.VITE_SHAREPOINT_WORKBOOK_URL?.trim();
 const graphBaseUrl = 'https://graph.microsoft.com/v1.0';
 const graphScope = 'Files.ReadWrite.All';
+const graphRequestTimeoutMs = 30_000;
 const redirectUri = typeof window === 'undefined'
   ? undefined
   : new URL(import.meta.env.BASE_URL, window.location.origin).toString();
@@ -283,7 +284,19 @@ async function graphRequest<T>(
   headers.set('Accept', 'application/json');
   if (init.body) headers.set('Content-Type', 'application/json');
 
-  const response = await fetch(url, { ...init, headers });
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), graphRequestTimeoutMs);
+  let response: Response;
+  try {
+    response = await fetch(url, { ...init, headers, signal: controller.signal });
+  } catch (error) {
+    if (controller.signal.aborted) {
+      throw new Error('A conexão com o Microsoft Graph excedeu 30 segundos. Verifique o acesso à pasta de trabalho e tente novamente.');
+    }
+    throw error;
+  } finally {
+    clearTimeout(timeoutId);
+  }
   if (!response.ok) {
     const responseText = await response.text();
     let message = responseText || `Microsoft Graph retornou HTTP ${response.status}.`;
@@ -463,6 +476,15 @@ export async function restoreSharePointWorkbookSession(): Promise<AccountInfo | 
   if (!account) return null;
   const token = await acquireAccessToken();
   await initializeWorkbook(token.accessToken);
+  return account;
+}
+
+export async function restoreSharePointUserAccessSession(): Promise<AccountInfo | null> {
+  const account = await getSharePointAccount();
+  if (!account) return null;
+  const token = await acquireAccessToken();
+  await resolveWorkbook(token.accessToken);
+  await ensureTable(separationWorkbookTables.users);
   return account;
 }
 

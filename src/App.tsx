@@ -51,7 +51,7 @@ import {
   beginSharePointSignIn,
   beginSharePointSignOut,
   isSharePointWorkbookConfigured,
-  restoreSharePointWorkbookSession,
+  restoreSharePointUserAccessSession,
 } from './services/sharePointWorkbook';
 import { registerUserLogin } from './services/userAccessService';
 import { PROFILE_DEFAULT_VIEWS, USER_ACCESS_GROUPS, type ManagedUser } from './types/userAccess';
@@ -1299,7 +1299,7 @@ export default function App() {
 
     let active = true;
     setCheckingSharePointSession(true);
-    void restoreSharePointWorkbookSession()
+    void restoreSharePointUserAccessSession()
       .then(async (account) => {
         if (!active) return;
         if (!account) {
