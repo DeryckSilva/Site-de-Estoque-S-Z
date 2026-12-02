@@ -196,11 +196,26 @@ function isValidLegacyDate(value: string): boolean {
   return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
 }
 
-function excelDateSerial(value: string, columnName: string): number {
-  if (!isValidLegacyDate(value)) {
-    throw new Error(`A data da coluna "${columnName}" precisa estar no formato AAAA-MM-DD.`);
+function dateForExcelSerial(value: string): string | null {
+  const text = value.trim();
+  if (isValidLegacyDate(text)) return text;
+
+  const brazilianDate = /^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:$|[ T])/.exec(text);
+  if (brazilianDate) {
+    const isoDate = `${brazilianDate[3]}-${brazilianDate[2].padStart(2, '0')}-${brazilianDate[1].padStart(2, '0')}`;
+    return isValidLegacyDate(isoDate) ? isoDate : null;
   }
-  const [year, month, day] = value.split('-').map(Number);
+
+  const isoDate = /^(\d{4}-\d{2}-\d{2})(?:$|[T ])/.exec(text)?.[1];
+  return isoDate && isValidLegacyDate(isoDate) ? isoDate : null;
+}
+
+function excelDateSerial(value: string, columnName: string): number {
+  const normalizedDate = dateForExcelSerial(value);
+  if (!normalizedDate) {
+    throw new Error(`A data da coluna "${columnName}" precisa estar no formato DD/MM/AAAA ou AAAA-MM-DD.`);
+  }
+  const [year, month, day] = normalizedDate.split('-').map(Number);
   return Math.floor(Date.UTC(year, month - 1, day) / 86_400_000) + 25_569;
 }
 
