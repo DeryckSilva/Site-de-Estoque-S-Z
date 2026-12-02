@@ -50,8 +50,8 @@ import { EQUIPMENT_ITEMS } from './data/initialData';
 import {
   beginSharePointSignIn,
   beginSharePointSignOut,
-  getSharePointAccount,
   isSharePointWorkbookConfigured,
+  restoreSharePointWorkbookSession,
 } from './services/sharePointWorkbook';
 import { registerUserLogin } from './services/userAccessService';
 import { PROFILE_DEFAULT_VIEWS, USER_ACCESS_GROUPS, type ManagedUser } from './types/userAccess';
@@ -1299,7 +1299,7 @@ export default function App() {
 
     let active = true;
     setCheckingSharePointSession(true);
-    void getSharePointAccount()
+    void restoreSharePointWorkbookSession()
       .then(async (account) => {
         if (!active) return;
         if (!account) {
