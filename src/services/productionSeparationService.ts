@@ -196,6 +196,14 @@ function isValidLegacyDate(value: string): boolean {
   return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
 }
 
+function excelDateSerial(value: string, columnName: string): number {
+  if (!isValidLegacyDate(value)) {
+    throw new Error(`A data da coluna "${columnName}" precisa estar no formato AAAA-MM-DD.`);
+  }
+  const [year, month, day] = value.split('-').map(Number);
+  return Math.floor(Date.UTC(year, month - 1, day) / 86_400_000) + 25_569;
+}
+
 function legacyDate(value: unknown, rowNumber: number, columnName: string): string {
   if (typeof value === 'number' && Number.isFinite(value)) {
     const date = dateOnlyText(value);
@@ -502,7 +510,7 @@ async function appendLegacySeparation(
   let idColumnIndex = headers.findIndex((value) =>
     normalizeHeader(value) === normalizeHeader(LEGACY_SEPARATION_ID_HEADER),
   );
-  const updates: Array<{ address: string; values: unknown[][] }> = [];
+  const updates: Array<{ address: string; values: unknown[][]; numberFormat?: string[][] }> = [];
   if (idColumnIndex < 0) {
     const lastUsedColumnIndex = rows.reduce<number>((lastColumn, row) =>
       row.reduce<number>((last, value, index) => cellText(value).trim() ? index : last, lastColumn),
@@ -599,7 +607,11 @@ async function appendLegacySeparation(
     columns.magnetQuantity,
     columns.separationDate,
     columns.responsible,
-  ].filter((columnIndex) => columnIndex !== idColumnIndex)
+  ].filter((columnIndex) =>
+    columnIndex !== idColumnIndex &&
+    columnIndex !== columns.batteryType &&
+    columnIndex !== columns.separationDate,
+  )
     .sort((left, right) => left - right);
   let groupStart = 0;
   while (groupStart < dataColumns.length) {
@@ -619,6 +631,20 @@ async function appendLegacySeparation(
     });
     groupStart = groupEnd;
   }
+  const batteryColumn = excelColumnName(columns.batteryType);
+  updates.push({
+    address: `${batteryColumn}${firstRowNumber}:${batteryColumn}${lastRowNumber}`,
+    values: outputRows.map((row) => [cellText(row[columns.batteryType])]),
+    numberFormat: outputRows.map(() => ['@']),
+  });
+  const separationDateColumn = excelColumnName(columns.separationDate);
+  updates.push({
+    address: `${separationDateColumn}${firstRowNumber}:${separationDateColumn}${lastRowNumber}`,
+    values: outputRows.map((row) => [
+      excelDateSerial(cellText(row[columns.separationDate]), 'Data de entrega à Produção'),
+    ]),
+    numberFormat: outputRows.map(() => ['dd/mm/yyyy']),
+  });
   await writeWorkbookWorksheetRanges(LEGACY_HISTORY_SHEET, updates);
   legacyWorkbookHistoryVersion += 1;
   legacyWorkbookHistoryCache = null;
@@ -1338,7 +1364,7 @@ export async function createProductionEquipmentSwap(
   }
 
   const rowNumber = target.rowIndex + 1;
-  const updates: Array<{ address: string; values: unknown[][] }> = [];
+  const updates: Array<{ address: string; values: unknown[][]; numberFormat?: string[][] }> = [];
   if (responsible) {
     updates.push({
       address: `${excelColumnName(target.responsibleColumn)}${rowNumber}`,
@@ -1348,7 +1374,8 @@ export async function createProductionEquipmentSwap(
   updates.push(
     {
       address: `${excelColumnName(target.swapDateColumn)}${rowNumber}`,
-      values: [[swap.swappedOn]],
+      values: [[excelDateSerial(swap.swappedOn, 'Data de Entrega')]],
+      numberFormat: [['dd/mm/yyyy']],
     },
     {
       address: `${excelColumnName(target.replacementColumn)}${rowNumber}`,

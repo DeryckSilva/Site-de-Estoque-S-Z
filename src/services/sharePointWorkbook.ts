@@ -556,7 +556,7 @@ export async function listWorkbookWorksheetValues(worksheetName: string): Promis
 
 export async function writeWorkbookWorksheetRanges(
   worksheetName: string,
-  updates: Array<{ address: string; values: unknown[][] }>,
+  updates: Array<{ address: string; values: unknown[][]; numberFormat?: string[][] }>,
 ): Promise<void> {
   if (updates.some(({ address }) => !/^[A-Z]+\d+(?::[A-Z]+\d+)?$/i.test(address))) {
     throw new Error('O endereço do intervalo da planilha é inválido.');
@@ -566,8 +566,15 @@ export async function writeWorkbookWorksheetRanges(
     throw new Error(`A aba ${worksheetName} não foi encontrada na pasta de trabalho.`);
   }
   for (const update of updates) {
+    const rangePath = `${getWorkbookPath()}/worksheets/${encodeURIComponent(worksheet.id)}/range(address='${update.address}')`;
+    if (update.numberFormat) {
+      await graphRequest(rangePath, {
+        method: 'PATCH',
+        body: JSON.stringify({ numberFormat: update.numberFormat }),
+      });
+    }
     await graphRequest(
-      `${getWorkbookPath()}/worksheets/${encodeURIComponent(worksheet.id)}/range(address='${update.address}')`,
+      rangePath,
       {
         method: 'PATCH',
         body: JSON.stringify({ values: update.values }),
