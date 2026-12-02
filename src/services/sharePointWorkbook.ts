@@ -135,6 +135,19 @@ export const separationWorkbookTables = {
       'updated_at',
     ],
   },
+  users: {
+    name: 'ControleUsuarios',
+    sheetName: 'ControleUsuarios',
+    columns: [
+      'login_key',
+      'login',
+      'display_name',
+      'profile',
+      'blocked_views',
+      'created_at',
+      'last_seen_at',
+    ],
+  },
 } satisfies Record<string, TableDefinition>;
 
 async function getApplication(): Promise<PublicClientApplication> {

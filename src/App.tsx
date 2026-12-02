@@ -33,6 +33,8 @@ import {
   PenLine,
   QrCode,
   Wrench,
+  UsersRound,
+  RefreshCw,
 } from 'lucide-react';
 import { ProductionMappingTab } from './components/mapping/ProductionMappingTab';
 import { OrdersDashboardTab } from './components/production/OrdersDashboardTab';
@@ -43,6 +45,7 @@ import { PickupSignatureTab } from './components/production/PickupSignatureTab';
 import { PickupSignaturePage } from './components/production/PickupSignaturePage';
 import { PickupKioskTab } from './components/production/PickupKioskTab';
 import { ProductionEquipmentSupportPanel } from './components/production/ProductionEquipmentSupportPanel';
+import { UserAccessControlPanel } from './components/admin/UserAccessControlPanel';
 import { EQUIPMENT_ITEMS } from './data/initialData';
 import {
   beginSharePointSignIn,
@@ -50,6 +53,8 @@ import {
   getSharePointAccount,
   isSharePointWorkbookConfigured,
 } from './services/sharePointWorkbook';
+import { registerUserLogin } from './services/userAccessService';
+import { PROFILE_DEFAULT_VIEWS, USER_ACCESS_GROUPS, type ManagedUser } from './types/userAccess';
 
 // ---------- Mock data (Base do Site) ----------
 
@@ -274,10 +279,17 @@ const NAV_GROUPS = [
       { id: 'ordens_producao', label: 'Painel de Pedidos', icon: ClipboardList },
       { id: 'pre_saida', label: 'Pré-saída', icon: ClipboardMinus },
       { id: 'separacao_producao', label: 'Separação de pedidos', icon: ClipboardCheck },
-      { id: 'suporte_n2', label: 'Suporte N2', icon: Wrench },
       { id: 'assinaturas', label: 'Assinatura da retirada', icon: QrCode },
       { id: 'retirada_interativa', label: 'Retirada pelo tablet', icon: PenLine },
     ],
+  },
+  {
+    label: 'SUPORTE',
+    items: [{ id: 'suporte_n2', label: 'Suporte N2', icon: Wrench }],
+  },
+  {
+    label: 'CONTROLE',
+    items: [{ id: 'controle_usuarios', label: 'Controle de usuários', icon: UsersRound }],
   },
   {
     label: 'CADASTROS',
@@ -1066,12 +1078,15 @@ function Sidebar({
   open,
   currentView,
   onSelectView,
+  allowedViews,
 }: {
   open: boolean;
   setOpen: React.Dispatch<React.SetStateAction<boolean>>;
   currentView: string;
   onSelectView: (viewId: string) => void;
+  allowedViews: string[];
 }) {
+  const allowedViewSet = new Set(allowedViews);
   return (
     <aside
       className={`${
@@ -1093,36 +1108,40 @@ function Sidebar({
       </div>
 
       <nav className="mt-1 space-y-4 px-2 pb-6 flex-1 overflow-y-auto">
-        {NAV_GROUPS.map((group) => (
-          <div key={group.label}>
-            {open && (
-              <div className="px-2 pb-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400/90 select-none">
-                {group.label}
+        {NAV_GROUPS.map((group) => {
+          const visibleItems = group.items.filter((item) => allowedViewSet.has(item.id));
+          if (!visibleItems.length) return null;
+          return (
+            <div key={group.label}>
+              {open && (
+                <div className="px-2 pb-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400/90 select-none">
+                  {group.label}
+                </div>
+              )}
+              <div className="space-y-1">
+                {visibleItems.map((item) => {
+                  const Icon = item.icon;
+                  const isActive = currentView === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      onClick={() => onSelectView(item.id)}
+                      className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs transition-all ${
+                        isActive
+                          ? 'bg-[#1e293b] text-white font-semibold shadow-xs border border-slate-700/50'
+                          : 'text-slate-300 hover:bg-slate-800/60 hover:text-white'
+                      }`}
+                      title={item.label}
+                    >
+                      <Icon className="h-4 w-4 shrink-0 text-slate-300" />
+                      {open && <span className="truncate">{item.label}</span>}
+                    </button>
+                  );
+                })}
               </div>
-            )}
-            <div className="space-y-1">
-              {group.items.map((item) => {
-                const Icon = item.icon;
-                const isActive = currentView === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    onClick={() => onSelectView(item.id)}
-                    className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs transition-all ${
-                      isActive
-                        ? 'bg-[#1e293b] text-white font-semibold shadow-xs border border-slate-700/50'
-                        : 'text-slate-300 hover:bg-slate-800/60 hover:text-white'
-                    }`}
-                    title={item.label}
-                  >
-                    <Icon className="h-4 w-4 shrink-0 text-slate-300" />
-                    {open && <span className="truncate">{item.label}</span>}
-                  </button>
-                );
-              })}
             </div>
-          </div>
-        ))}
+          );
+        })}
       </nav>
     </aside>
   );
@@ -1137,6 +1156,7 @@ function getInitialView(): string {
   if (view === 'mapa-ao-vivo') return 'mapeamento_ao_vivo';
   if (view === 'separacao-de-pedidos') return 'separacao_producao';
   if (view === 'suporte-n2') return 'suporte_n2';
+  if (view === 'controle-usuarios' && isSharePointWorkbookConfigured) return 'controle_usuarios';
   return 'ordens_producao';
 }
 
@@ -1168,8 +1188,12 @@ export default function App() {
   const [signingInToSharePoint, setSigningInToSharePoint] = useState(false);
   const [signingOutFromSharePoint, setSigningOutFromSharePoint] = useState(false);
   const [sharePointUsername, setSharePointUsername] = useState('');
+  const [currentLogin, setCurrentLogin] = useState('');
+  const [managedUser, setManagedUser] = useState<ManagedUser | null>(null);
   const [sharePointLoginError, setSharePointLoginError] = useState('');
   const [sharePointLogoutError, setSharePointLogoutError] = useState('');
+  const [refreshingUserAccess, setRefreshingUserAccess] = useState(false);
+  const [userAccessRefreshError, setUserAccessRefreshError] = useState('');
   const signingInRef = useRef(false);
   const signingOutRef = useRef(false);
   const kioskUnlockClicks = useRef(0);
@@ -1177,8 +1201,18 @@ export default function App() {
   // Secondary tab for Posicao de Estoque
   const [stockTab, setStockTab] = useState('manage');
   const isPickupKiosk = currentView === 'retirada_interativa';
+  const allowedViews = useMemo<string[]>(() => {
+    if (!isSharePointWorkbookConfigured) {
+      return USER_ACCESS_GROUPS.flatMap((group) => group.views.map(({ id }) => id))
+        .filter((viewId) => viewId !== 'controle_usuarios');
+    }
+    if (!managedUser) return [];
+    const blocked = new Set(managedUser.blockedViews);
+    return PROFILE_DEFAULT_VIEWS[managedUser.profile].filter((viewId) => !blocked.has(viewId));
+  }, [managedUser]);
 
   const navigateToView = (viewId: string) => {
+    if (isSharePointWorkbookConfigured && !allowedViews.some((allowedView) => allowedView === viewId)) return;
     setCurrentView(viewId);
     const url = new URL(window.location.href);
     if (viewId === 'mapeamento_ao_vivo') url.searchParams.set('view', 'mapa-ao-vivo');
@@ -1186,6 +1220,7 @@ export default function App() {
     else if (viewId === 'retirada_interativa') url.searchParams.set('view', 'retirada-interativa');
     else if (viewId === 'separacao_producao') url.searchParams.set('view', 'separacao-de-pedidos');
     else if (viewId === 'suporte_n2') url.searchParams.set('view', 'suporte-n2');
+    else if (viewId === 'controle_usuarios') url.searchParams.set('view', 'controle-usuarios');
     else url.searchParams.delete('view');
     window.history.pushState({}, '', url);
   };
@@ -1240,6 +1275,21 @@ export default function App() {
     }
   }
 
+  async function handleRefreshUserAccess() {
+    if (!currentLogin || refreshingUserAccess) return;
+    setRefreshingUserAccess(true);
+    setUserAccessRefreshError('');
+    try {
+      const updatedUser = await registerUserLogin(currentLogin, sharePointUsername || currentLogin);
+      setManagedUser(updatedUser);
+    } catch (error) {
+      console.error('Falha ao atualizar as permissões do usuário:', error);
+      setUserAccessRefreshError(sharePointLoginErrorMessage(error));
+    } finally {
+      setRefreshingUserAccess(false);
+    }
+  }
+
   useEffect(() => {
     if (!isSharePointWorkbookConfigured || isPublicSignatureRoute) {
       setCheckingSharePointSession(false);
@@ -1250,11 +1300,24 @@ export default function App() {
     let active = true;
     setCheckingSharePointSession(true);
     void getSharePointAccount()
-      .then((account) => {
+      .then(async (account) => {
         if (!active) return;
-        setSharePointSessionReady(Boolean(account));
+        if (!account) {
+          setManagedUser(null);
+          setCurrentLogin('');
+          setSharePointUsername('');
+          setSharePointSessionReady(false);
+          return;
+        }
+        const login = account.username.trim();
+        if (!login) throw new Error('A conta Microsoft não retornou um endereço de login.');
+        const registeredUser = await registerUserLogin(login, account.name || login);
+        if (!active) return;
+        setManagedUser(registeredUser);
+        setCurrentLogin(login);
         setSharePointUsername(account?.name || account?.username || '');
-        if (account) setSharePointLoginError('');
+        setSharePointSessionReady(true);
+        setSharePointLoginError('');
       })
       .catch((error) => {
         console.error('Falha ao restaurar a autenticação Microsoft:', error);
@@ -1280,6 +1343,12 @@ export default function App() {
     return () => window.removeEventListener('popstate', restoreViewFromUrl);
   }, []);
 
+  useEffect(() => {
+    if (!isSharePointWorkbookConfigured || !sharePointSessionReady || !managedUser) return;
+    if (allowedViews.includes(currentView)) return;
+    if (allowedViews.length) setCurrentView(allowedViews[0]);
+  }, [allowedViews, currentView, managedUser, sharePointSessionReady]);
+
   // Breadcrumb text based on active view
   const getBreadcrumb = () => {
     switch (currentView) {
@@ -1291,6 +1360,8 @@ export default function App() {
         return 'Separação de pedidos';
       case 'suporte_n2':
         return 'Suporte N2';
+      case 'controle_usuarios':
+        return 'Controle de usuários';
       case 'assinaturas':
         return 'Assinatura da retirada';
       case 'retirada_interativa':
@@ -1357,7 +1428,7 @@ export default function App() {
               Identifique-se para operar.
             </h1>
             <p className="mt-3 text-sm leading-5 text-sky-100/70">
-              Entre com sua conta corporativa para acessar o sistema. A conexão com a planilha é feita separadamente na tela de separação.
+              Entre com sua conta corporativa. O acesso às áreas depende do perfil atribuído no controle de usuários compartilhado.
             </p>
 
             {sharePointLoginError && (
@@ -1394,6 +1465,47 @@ export default function App() {
     );
   }
 
+  if (isSharePointWorkbookConfigured && managedUser?.profile === 'Pendente') {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-slate-100 p-6">
+        <section className="w-full max-w-lg space-y-4 rounded-xl border border-amber-200 bg-white p-6 shadow-sm">
+          <div className="flex items-center gap-3">
+            <div className="rounded-lg bg-amber-50 p-2 text-amber-700"><AlertTriangle className="h-5 w-5" /></div>
+            <h1 className="text-xl font-semibold text-slate-900">Acesso aguardando liberação</h1>
+          </div>
+          <p className="text-sm text-slate-600">
+            O login {managedUser.login} foi registrado. Um administrador precisa atribuir seu perfil antes do acesso às áreas do sistema.
+          </p>
+          {userAccessRefreshError && <p role="alert" className="text-sm text-red-700">{userAccessRefreshError}</p>}
+          <button
+            type="button"
+            disabled={refreshingUserAccess}
+            onClick={() => void handleRefreshUserAccess()}
+            className="rounded-md bg-blue-700 px-3 py-2 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-60"
+          >
+            {refreshingUserAccess ? 'Verificando...' : 'Verificar liberação'}
+          </button>
+          <button
+            type="button"
+            disabled={signingOutFromSharePoint}
+            onClick={() => void handleSharePointSignOut()}
+            className="rounded-md border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+          >
+            {signingOutFromSharePoint ? 'Saindo...' : 'Deslogar'}
+          </button>
+        </section>
+      </main>
+    );
+  }
+
+  if (isSharePointWorkbookConfigured && managedUser && !allowedViews.includes(currentView)) {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-slate-100 p-6">
+        <p className="rounded-lg border border-slate-200 bg-white px-5 py-4 text-sm text-slate-600">Abrindo a primeira área liberada para seu perfil...</p>
+      </main>
+    );
+  }
+
   if (currentView === 'mapeamento_ao_vivo') {
     return <WarehouseWmsTab initialView="live-map" onExitLiveMap={() => navigateToView('wms')} />;
   }
@@ -1406,6 +1518,7 @@ export default function App() {
           setOpen={setSidebarOpen}
           currentView={currentView}
           onSelectView={navigateToView}
+          allowedViews={allowedViews}
         />
       )}
 
@@ -1441,6 +1554,16 @@ export default function App() {
             <span className="font-semibold text-slate-800">{getBreadcrumb()}</span>
             {isSharePointWorkbookConfigured && sharePointSessionReady && !isPickupKiosk && (
               <>
+                <button
+                  type="button"
+                  disabled={refreshingUserAccess}
+                  onClick={() => void handleRefreshUserAccess()}
+                  className="ml-2 inline-flex items-center gap-1 rounded-md px-2 py-1 text-slate-600 hover:bg-gray-100 hover:text-slate-900 disabled:opacity-60"
+                  title="Recarregar perfil e permissões"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${refreshingUserAccess ? 'animate-spin' : ''}`} />
+                  <span className="hidden xl:inline">{refreshingUserAccess ? 'Verificando...' : 'Atualizar acesso'}</span>
+                </button>
                 {sharePointUsername && (
                   <span className="ml-3 max-w-48 truncate text-slate-500" title={sharePointUsername}>
                     {sharePointUsername}
@@ -1468,6 +1591,11 @@ export default function App() {
         {/* Scrollable Main Content */}
         <main className="flex-1 overflow-y-auto p-4 sm:p-6">
           <div className="mx-auto max-w-[1700px]">
+            {userAccessRefreshError && (
+              <p role="alert" className="mb-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">
+                Não foi possível atualizar as permissões. {userAccessRefreshError}
+              </p>
+            )}
             {/* Painel principal de pedidos */}
             {currentView === 'ordens_producao' && (
               <OrdersDashboardTab />
@@ -1476,6 +1604,9 @@ export default function App() {
             {currentView === 'pre_saida' && <PreExitTab />}
             {currentView === 'separacao_producao' && <ProductionSeparationTab />}
             {currentView === 'suporte_n2' && <ProductionEquipmentSupportPanel responsibleName={sharePointUsername} />}
+            {currentView === 'controle_usuarios' && managedUser?.profile === 'Admin' && (
+              <UserAccessControlPanel currentLogin={currentLogin} />
+            )}
             {currentView === 'assinaturas' && <PickupSignatureTab />}
             {currentView === 'retirada_interativa' && <PickupKioskTab />}
 
@@ -1551,7 +1682,7 @@ export default function App() {
             )}
 
             {/* View 4: Painel */}
-            {currentView === 'painel' && <DashboardPanelTab onNavigate={setCurrentView} />}
+            {currentView === 'painel' && <DashboardPanelTab onNavigate={navigateToView} />}
 
             {/* View 5: Suprimentos */}
             {currentView === 'suprimentos' && <SuprimentosTab />}
