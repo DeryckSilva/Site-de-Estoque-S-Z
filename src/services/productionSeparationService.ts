@@ -159,6 +159,10 @@ function cellText(value: unknown): string {
   return '';
 }
 
+function splitLegacyValues(value: string): string[] {
+  return value.split(',').map((item) => item.trim()).filter(Boolean);
+}
+
 function timestampText(value: unknown): string {
   if (typeof value === 'string') return value;
   if (typeof value === 'number' && Number.isFinite(value)) {
@@ -365,48 +369,56 @@ function parseLegacyWorkbookHistory(rows: unknown[][]): LegacyWorkbookHistory {
         if (!serialNumber) {
           throw new Error(`A troca de equipamento na linha ${rowIndex + 1} da aba BD não tem serial antigo.`);
         }
-        swaps.push({
-          id: legacyId('swap', [
+        let previousSerial = serialNumber;
+        splitLegacyValues(replacementSerial).forEach((newValue) => {
+          swaps.push({
+            id: legacyId('swap', [
+              orderNumber,
+              swappedOn,
+              'serial',
+              equipmentType,
+              previousSerial,
+              newValue,
+              responsible,
+            ]),
             orderNumber,
-            swappedOn,
-            'serial',
+            clientName: '',
             equipmentType,
-            serialNumber,
-            replacementSerial,
+            component: 'serial',
+            previousValue: previousSerial,
+            newValue,
             responsible,
-          ]),
-          orderNumber,
-          clientName: '',
-          equipmentType,
-          component: 'serial',
-          previousValue: serialNumber,
-          newValue: replacementSerial,
-          responsible,
-          swappedOn,
+            swappedOn,
+          });
+          previousSerial = newValue;
         });
       }
       if (replacementCcid) {
         if (!ccid) {
           throw new Error(`A troca de CCID na linha ${rowIndex + 1} da aba BD não tem CCID antigo.`);
         }
-        swaps.push({
-          id: legacyId('swap', [
+        let previousCcid = ccid;
+        splitLegacyValues(replacementCcid).forEach((newValue) => {
+          swaps.push({
+            id: legacyId('swap', [
+              orderNumber,
+              swappedOn,
+              'ccid',
+              equipmentType,
+              previousCcid,
+              newValue,
+              responsible,
+            ]),
             orderNumber,
-            swappedOn,
-            'ccid',
+            clientName: '',
             equipmentType,
-            ccid,
-            replacementCcid,
+            component: 'ccid',
+            previousValue: previousCcid,
+            newValue,
             responsible,
-          ]),
-          orderNumber,
-          clientName: '',
-          equipmentType,
-          component: 'ccid',
-          previousValue: ccid,
-          newValue: replacementCcid,
-          responsible,
-          swappedOn,
+            swappedOn,
+          });
+          previousCcid = newValue;
         });
       }
     }
@@ -637,6 +649,100 @@ async function getLegacyWorkbookHistory(): Promise<LegacyWorkbookHistory> {
       });
   }
   return legacyWorkbookHistoryRequest;
+}
+
+export interface ProductionEquipmentSwapLookup {
+  orderNumber: string;
+  equipmentType: string;
+}
+
+interface LegacyEquipmentSwapTarget extends ProductionEquipmentSwapLookup {
+  rowIndex: number;
+  responsibleColumn: number;
+  swapDateColumn: number;
+  replacementColumn: number;
+  replacementValues: string[];
+}
+
+function findLegacyEquipmentSwapTarget(
+  rows: unknown[][],
+  previousValue: string,
+  component: NewProductionEquipmentSwap['component'],
+): LegacyEquipmentSwapTarget {
+  const headerRowIndex = findLegacyHeaderRowIndex(rows);
+  if (headerRowIndex < 0) {
+    throw new Error('Não encontrei os cabeçalhos esperados na aba BD; a troca não foi registrada.');
+  }
+  const headers = rows[headerRowIndex] ?? [];
+  const columns = {
+    orderNumber: legacyHeaderIndex(headers, 'Pedido'),
+    equipmentType: legacyHeaderIndex(headers, 'Tipo Equipamento'),
+    serialNumber: legacyHeaderIndex(headers, 'Serial Equipamento'),
+    ccid: legacyHeaderIndex(headers, 'CCID'),
+    responsible: legacyHeaderIndex(headers, 'Responsável'),
+    swapDate: legacyHeaderIndex(headers, 'Data de Entrega'),
+    replacementSerial: legacyHeaderIndex(headers, 'Devolução/Troca'),
+    replacementCcid: legacyHeaderIndex(headers, 'Troca de CCID'),
+  };
+  const sourceColumn = component === 'serial' ? columns.serialNumber : columns.ccid;
+  const replacementColumn = component === 'serial'
+    ? columns.replacementSerial
+    : columns.replacementCcid;
+  const normalizedPrevious = previousValue.trim().toLocaleUpperCase('en-US');
+  const matches = rows
+    .map((row, rowIndex) => ({ row, rowIndex }))
+    .filter(({ row, rowIndex }) =>
+      rowIndex > headerRowIndex &&
+      (
+        cellText(cellValue(row, sourceColumn)).trim().toLocaleUpperCase('en-US') === normalizedPrevious ||
+        splitLegacyValues(cellText(cellValue(row, replacementColumn)))
+          .some((value) => value.toLocaleUpperCase('en-US') === normalizedPrevious)
+      ),
+    );
+  if (!matches.length) {
+    throw new Error(
+      `Não encontrei o valor antigo "${previousValue}" na coluna ${component === 'serial' ? 'Serial Equipamento' : 'CCID'} da aba BD.`,
+    );
+  }
+  if (matches.length > 1) {
+    throw new Error('O valor antigo aparece em mais de uma linha da aba BD. A troca não foi gravada para evitar alterar o equipamento errado.');
+  }
+
+  const { row, rowIndex } = matches[0];
+  const replacementValues = splitLegacyValues(cellText(cellValue(row, replacementColumn)));
+  const sourceValue = cellText(cellValue(row, sourceColumn)).trim();
+  const currentValue = replacementValues[replacementValues.length - 1] || sourceValue;
+  if (currentValue.toLocaleUpperCase('en-US') !== normalizedPrevious) {
+    throw new Error(
+      `O valor "${previousValue}" já foi substituído. Informe o serial/CCID mais recente dessa linha da aba BD.`,
+    );
+  }
+
+  const orderNumber = cellText(cellValue(row, columns.orderNumber)).trim();
+  const equipmentType = cellText(cellValue(row, columns.equipmentType)).trim();
+  if (!orderNumber || !equipmentType) {
+    throw new Error('A linha encontrada na aba BD não contém número do pedido ou tipo de equipamento.');
+  }
+  return {
+    orderNumber,
+    equipmentType,
+    rowIndex,
+    responsibleColumn: columns.responsible,
+    swapDateColumn: columns.swapDate,
+    replacementColumn,
+    replacementValues,
+  };
+}
+
+export async function lookupProductionEquipmentForSwap(
+  previousValue: string,
+  component: NewProductionEquipmentSwap['component'],
+): Promise<ProductionEquipmentSwapLookup | null> {
+  if (!isSharePointWorkbookConfigured) return null;
+  if (!previousValue.trim()) return null;
+  const rows = await listWorkbookWorksheetValues(LEGACY_HISTORY_SHEET);
+  const target = findLegacyEquipmentSwapTarget(rows, previousValue, component);
+  return { orderNumber: target.orderNumber, equipmentType: target.equipmentType };
 }
 
 function parseJsonCell(value: unknown, errorMessage: string): unknown {
@@ -976,9 +1082,24 @@ export async function listProductionEquipmentSwaps(): Promise<ProductionEquipmen
   const tableSwaps = rows
     .filter((row) => cellText(cellValue(row.values[0], 0)) !== '')
     .map(parseWorkbookSwapRow)
-  const swapsById = new Map(legacyHistory.swaps.map((swap) => [swap.id, swap]));
+  const tableTransitions = new Set(tableSwaps.map(swapTransitionKey));
+  const swapsById = new Map(
+    legacyHistory.swaps
+      .filter((swap) => !tableTransitions.has(swapTransitionKey(swap)))
+      .map((swap) => [swap.id, swap]),
+  );
   tableSwaps.forEach((swap) => swapsById.set(swap.id, swap));
   return [...swapsById.values()].sort((left, right) => right.swappedOn.localeCompare(left.swappedOn));
+}
+
+function swapTransitionKey(swap: ProductionEquipmentSwap): string {
+  return [
+    swap.orderNumber,
+    swap.equipmentType,
+    swap.component,
+    swap.previousValue,
+    swap.newValue,
+  ].map((value) => value.trim().toLocaleLowerCase('en-US')).join('\u001f');
 }
 
 export async function finalizeProductionSeparation(
@@ -1144,45 +1265,100 @@ export function parseRealtimeProductionSeparation(value: unknown): SharedProduct
 export async function createProductionEquipmentSwap(
   swap: NewProductionEquipmentSwap,
 ): Promise<ProductionEquipmentSwap> {
-  const orderNumber = swap.orderNumber.trim();
   const previousValue = swap.previousValue.trim();
   const newValue = swap.newValue.trim();
-  if (!orderNumber || !previousValue || !newValue) {
+  if ((!isSharePointWorkbookConfigured && !swap.orderNumber.trim()) || !previousValue || !newValue) {
     throw new Error('Preencha o pedido, o valor antigo e o novo valor.');
   }
   if (previousValue === newValue) {
     throw new Error('O valor novo precisa ser diferente do valor antigo.');
   }
 
-  const normalized: ProductionEquipmentSwap = {
-    id: crypto.randomUUID(),
-    orderNumber,
-    clientName: swap.clientName?.trim() ?? '',
-    equipmentType: swap.equipmentType.trim(),
-    component: swap.component,
-    previousValue,
-    newValue,
-    responsible: swap.responsible.trim(),
-    swappedOn: swap.swappedOn,
-  };
-
   if (!isSharePointWorkbookConfigured) {
+    const normalized: ProductionEquipmentSwap = {
+      id: crypto.randomUUID(),
+      orderNumber: swap.orderNumber.trim(),
+      clientName: swap.clientName?.trim() ?? '',
+      equipmentType: swap.equipmentType.trim(),
+      component: swap.component,
+      previousValue,
+      newValue,
+      responsible: swap.responsible.trim(),
+      swappedOn: swap.swappedOn,
+    };
     const swaps = readLocalRows<ProductionEquipmentSwap[]>(LOCAL_SWAPS_KEY, []);
     writeLocalRows(LOCAL_SWAPS_KEY, [...swaps, normalized]);
     return normalized;
   }
 
-  await appendWorkbookTableRow(separationWorkbookTables.swaps, [
-    normalized.id,
-    normalized.orderNumber,
-    normalized.clientName,
-    normalized.equipmentType,
-    normalized.component,
-    normalized.previousValue,
-    normalized.newValue,
-    normalized.responsible,
-    normalized.swappedOn,
-  ]);
+  const rows = await listWorkbookWorksheetValues(LEGACY_HISTORY_SHEET);
+  const target = findLegacyEquipmentSwapTarget(rows, previousValue, swap.component);
+  const nextReplacementValues = [...target.replacementValues, newValue];
+  if (target.replacementValues.some(
+    (value) => value.toLocaleUpperCase('en-US') === newValue.toLocaleUpperCase('en-US'),
+  )) {
+    throw new Error('O valor novo já aparece no histórico de trocas dessa linha da aba BD.');
+  }
+  const responsible = swap.responsible.trim();
+  const normalized: ProductionEquipmentSwap = {
+    id: legacyId('swap', [
+      target.orderNumber,
+      swap.swappedOn,
+      swap.component,
+      target.equipmentType,
+      previousValue,
+      newValue,
+      responsible,
+    ]),
+    orderNumber: target.orderNumber,
+    clientName: swap.clientName?.trim() ?? '',
+    equipmentType: target.equipmentType,
+    component: swap.component,
+    previousValue,
+    newValue,
+    responsible,
+    swappedOn: swap.swappedOn,
+  };
+  const existingSwapRows = await listWorkbookTableRows(separationWorkbookTables.swaps);
+  const alreadyRecorded = existingSwapRows.some(
+    (row) => cellText(cellValue(row.values[0], 0)) === normalized.id,
+  );
+  if (!alreadyRecorded) {
+    await appendWorkbookTableRow(separationWorkbookTables.swaps, [
+      normalized.id,
+      normalized.orderNumber,
+      normalized.clientName,
+      normalized.equipmentType,
+      normalized.component,
+      normalized.previousValue,
+      normalized.newValue,
+      normalized.responsible,
+      normalized.swappedOn,
+    ]);
+  }
+
+  const rowNumber = target.rowIndex + 1;
+  const updates: Array<{ address: string; values: unknown[][] }> = [];
+  if (responsible) {
+    updates.push({
+      address: `${excelColumnName(target.responsibleColumn)}${rowNumber}`,
+      values: [[responsible]],
+    });
+  }
+  updates.push(
+    {
+      address: `${excelColumnName(target.swapDateColumn)}${rowNumber}`,
+      values: [[swap.swappedOn]],
+    },
+    {
+      address: `${excelColumnName(target.replacementColumn)}${rowNumber}`,
+      values: [[nextReplacementValues.join(', ')]],
+    },
+  );
+  await writeWorkbookWorksheetRanges(LEGACY_HISTORY_SHEET, updates);
+  legacyWorkbookHistoryVersion += 1;
+  legacyWorkbookHistoryCache = null;
+  legacyWorkbookHistoryRequest = null;
   return normalized;
 }
 

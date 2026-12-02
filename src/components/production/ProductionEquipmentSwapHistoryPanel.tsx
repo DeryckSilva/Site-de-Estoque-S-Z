@@ -166,7 +166,7 @@ export function ProductionEquipmentSwapHistoryPanel() {
             <tr>
               <th className="px-3 py-2">Pedido</th>
               <th className="px-3 py-2">Cliente</th>
-              <th className="px-3 py-2">Nº do equipamento</th>
+              <th className="px-3 py-2">Tipo de Equipamento</th>
               <th className="px-3 py-2">Item</th>
               <th className="px-3 py-2">Valor antigo</th>
               <th className="px-3 py-2">Valor novo</th>
