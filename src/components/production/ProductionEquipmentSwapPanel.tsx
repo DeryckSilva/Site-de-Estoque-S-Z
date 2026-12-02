@@ -19,7 +19,7 @@ function isSwapComponent(value: string): value is EquipmentSwapComponent {
 
 export function ProductionEquipmentSwapPanel() {
   const [orderNumber, setOrderNumber] = useState('');
-  const [equipmentType, setEquipmentType] = useState('');
+  const [equipmentNumber, setEquipmentNumber] = useState('');
   const [component, setComponent] = useState<EquipmentSwapComponent>('serial');
   const [previousValue, setPreviousValue] = useState('');
   const [newValue, setNewValue] = useState('');
@@ -37,7 +37,7 @@ export function ProductionEquipmentSwapPanel() {
     try {
       await createProductionEquipmentSwap({
         orderNumber,
-        equipmentType,
+        equipmentType: equipmentNumber,
         component,
         previousValue,
         newValue,
@@ -45,6 +45,7 @@ export function ProductionEquipmentSwapPanel() {
         swappedOn,
       });
       setNotice(`Troca de ${component === 'serial' ? 'serial' : 'chip/CCID'} registrada. O valor antigo foi mantido no histórico.`);
+      setEquipmentNumber('');
       setPreviousValue('');
       setNewValue('');
     } catch (error) {
@@ -56,8 +57,8 @@ export function ProductionEquipmentSwapPanel() {
   }
 
   async function handleCopyToExcel() {
-    if (!orderNumber.trim() || !previousValue.trim() || !newValue.trim()) {
-      setErrorMessage('Preencha o pedido, o valor antigo e o novo valor antes de copiar.');
+    if (!orderNumber.trim() || !equipmentNumber.trim() || !previousValue.trim() || !newValue.trim()) {
+      setErrorMessage('Preencha o pedido, o Nº do equipamento, o valor antigo e o novo valor antes de copiar.');
       return;
     }
     setErrorMessage('');
@@ -66,7 +67,7 @@ export function ProductionEquipmentSwapPanel() {
       await copyRowsToClipboard(
         [
           'Nº do pedido',
-          'Equipamento',
+          'Nº do equipamento',
           'Item trocado',
           'Valor antigo',
           'Valor novo',
@@ -75,7 +76,7 @@ export function ProductionEquipmentSwapPanel() {
         ],
         [[
           orderNumber.trim(),
-          equipmentType.trim(),
+          equipmentNumber.trim(),
           component === 'serial' ? 'Serial' : 'Chip / CCID',
           previousValue.trim(),
           newValue.trim(),
@@ -114,8 +115,8 @@ export function ProductionEquipmentSwapPanel() {
           <input required value={orderNumber} onChange={(event) => setOrderNumber(event.target.value)} className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm font-normal" />
         </label>
         <label className="text-sm font-medium text-slate-700">
-          Equipamento
-          <input value={equipmentType} onChange={(event) => setEquipmentType(event.target.value)} className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm font-normal" />
+          Nº do equipamento (valor antigo)
+          <input required value={equipmentNumber} onChange={(event) => setEquipmentNumber(event.target.value)} className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 font-mono text-sm font-normal" />
         </label>
         <label className="text-sm font-medium text-slate-700">
           Item da troca

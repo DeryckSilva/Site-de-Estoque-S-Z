@@ -1,6 +1,7 @@
 export interface AttendedOrder {
   id: string;
   adicionadoEm: string;
+  dataFinalizacao?: string;
   enderecoIp?: string;
   linhaProducao: string;
   cliente: string;

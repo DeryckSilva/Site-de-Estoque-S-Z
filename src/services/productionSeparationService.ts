@@ -12,6 +12,7 @@ import {
 import type {
   CompletedProductionSeparation,
   NewProductionEquipmentSwap,
+  ProductionEquipmentSupportDiagnosis,
   ProductionEquipmentSwap,
   ProductionSeparationRecord,
   SeparationOrderDetails,
@@ -22,6 +23,7 @@ import type {
 const LOCAL_CURRENT_KEY = 'kiraso_production_separation_current';
 const LOCAL_HISTORY_KEY = 'kiraso_production_separation_history';
 const LOCAL_SWAPS_KEY = 'kiraso_production_equipment_swaps';
+const LOCAL_SUPPORT_KEY = 'kiraso_production_equipment_support_n2';
 const LEGACY_HISTORY_SHEET = 'BD';
 const LEGACY_HISTORY_CACHE_MS = 15_000;
 const MAX_EXCEL_CELL_LENGTH = 32_767;
@@ -52,6 +54,13 @@ type CompactEquipmentRow = [
 interface LegacyWorkbookHistory {
   separations: CompletedProductionSeparation[];
   swaps: ProductionEquipmentSwap[];
+}
+
+class LegacySeparationIdCollisionError extends Error {
+  constructor() {
+    super('O ID de arquivamento já está associado a outro pedido na aba BD.');
+    this.name = 'LegacySeparationIdCollisionError';
+  }
 }
 
 let legacyWorkbookHistoryCache: { loadedAt: number; history: LegacyWorkbookHistory } | null = null;
@@ -506,6 +515,13 @@ async function appendLegacySeparation(
       cellText(cellValue(row, idColumnIndex)) === worksheetSeparationId ? index : -1,
     )
     .filter((index) => index > headerRowIndex);
+  const orderNumber = record.orderNumber.trim();
+  if (existingIdRows.some((rowIndex) =>
+    normalizeHeader(cellValue(rows[rowIndex], columns.orderNumber)) !== '' &&
+    normalizeHeader(cellValue(rows[rowIndex], columns.orderNumber)) !== normalizeHeader(orderNumber),
+  )) {
+    throw new LegacySeparationIdCollisionError();
+  }
   let firstRowNumber = rows.length + 1;
   if (existingIdRows.length) {
     const contiguous = existingIdRows.every((rowIndex, index) =>
@@ -525,7 +541,6 @@ async function appendLegacySeparation(
   }
 
   const rowWidth = Math.max(headers.length, idColumnIndex + 1);
-  const orderNumber = record.orderNumber.trim();
   const outputRows = record.equipment.map((item) => {
     const row: unknown[] = Array.from({ length: rowWidth }, () => '');
     row[columns.orderNumber] = orderNumber;
@@ -550,8 +565,11 @@ async function appendLegacySeparation(
     return row;
   });
   const lastRowNumber = firstRowNumber + outputRows.length - 1;
-  const updatedColumns = [
-    idColumnIndex,
+  updates.push({
+    address: `${excelColumnName(idColumnIndex)}${firstRowNumber}:${excelColumnName(idColumnIndex)}${lastRowNumber}`,
+    values: outputRows.map((row) => [row[idColumnIndex]]),
+  });
+  const dataColumns = [
     columns.orderNumber,
     columns.equipmentType,
     columns.serialNumber,
@@ -569,13 +587,25 @@ async function appendLegacySeparation(
     columns.magnetQuantity,
     columns.separationDate,
     columns.responsible,
-  ];
-  for (const columnIndex of updatedColumns) {
-    const column = excelColumnName(columnIndex);
+  ].filter((columnIndex) => columnIndex !== idColumnIndex)
+    .sort((left, right) => left - right);
+  let groupStart = 0;
+  while (groupStart < dataColumns.length) {
+    let groupEnd = groupStart + 1;
+    while (
+      groupEnd < dataColumns.length &&
+      dataColumns[groupEnd] === dataColumns[groupEnd - 1] + 1
+    ) {
+      groupEnd += 1;
+    }
+    const group = dataColumns.slice(groupStart, groupEnd);
+    const firstColumn = excelColumnName(group[0]);
+    const lastColumn = excelColumnName(group[group.length - 1]);
     updates.push({
-      address: `${column}${firstRowNumber}:${column}${lastRowNumber}`,
-      values: outputRows.map((row) => [row[columnIndex]]),
+      address: `${firstColumn}${firstRowNumber}:${lastColumn}${lastRowNumber}`,
+      values: outputRows.map((row) => group.map((columnIndex) => row[columnIndex])),
     });
+    groupStart = groupEnd;
   }
   await writeWorkbookWorksheetRanges(LEGACY_HISTORY_SHEET, updates);
   legacyWorkbookHistoryVersion += 1;
@@ -986,19 +1016,39 @@ export async function finalizeProductionSeparation(
   }
 
   const historyRows = await listWorkbookTableRows(separationWorkbookTables.history);
-  const existingHistory = historyRows
+  const existingHistoryEntry = historyRows
     .filter((row) => cellText(cellValue(row.values[0], 1)) === record.orderNumber)
-    .map(parseWorkbookHistoryRow)
-    .find((history) =>
+    .map((row) => ({ row, history: parseWorkbookHistoryRow(row) }))
+    .find(({ history }) =>
       history.data.id === record.id &&
       Number((history.data as SharedProductionSeparation).revision) === record.revision &&
       (history.data as SharedProductionSeparation).updatedAt === record.updatedAt
     );
-  const historyId = existingHistory?.id ?? record.archiveId ??
+  const existingHistory = existingHistoryEntry?.history;
+  let historyId = existingHistory?.id ?? record.archiveId ??
     legacyId('archive', [record.id, String(record.revision), record.updatedAt]);
 
-  await appendLegacySeparation(record, historyId);
-  if (!existingHistory) {
+  let historyIdChanged = false;
+  try {
+    await appendLegacySeparation(record, historyId);
+  } catch (error) {
+    if (!(error instanceof LegacySeparationIdCollisionError)) throw error;
+    historyId = legacyId('archive-recovered', [
+      record.id,
+      record.orderNumber,
+      String(record.revision),
+      record.updatedAt,
+    ]);
+    historyIdChanged = true;
+    await appendLegacySeparation(record, historyId);
+  }
+  if (existingHistoryEntry && historyIdChanged) {
+    await replaceWorkbookTableRow(
+      separationWorkbookTables.history,
+      existingHistoryEntry.row.index,
+      workbookHistoryValues(record, historyId, existingHistoryEntry.history.finalizedAt),
+    );
+  } else if (!existingHistory) {
     await appendWorkbookTableRow(
       separationWorkbookTables.history,
       workbookHistoryValues(record, historyId, new Date().toISOString()),
@@ -1134,4 +1184,63 @@ export async function createProductionEquipmentSwap(
     normalized.swappedOn,
   ]);
   return normalized;
+}
+
+export async function listProductionEquipmentSupportDiagnoses(): Promise<ProductionEquipmentSupportDiagnosis[]> {
+  if (!isSharePointWorkbookConfigured) {
+    return readLocalRows<ProductionEquipmentSupportDiagnosis[]>(LOCAL_SUPPORT_KEY, []);
+  }
+  const rows = await listWorkbookTableRows(separationWorkbookTables.support);
+  return rows
+    .filter((row) => cellText(cellValue(row.values[0], 0)) !== '')
+    .map((row) => {
+      const values = row.values[0];
+      return {
+        id: cellText(cellValue(values, 0)),
+        swapId: cellText(cellValue(values, 1)),
+        orderNumber: cellText(cellValue(values, 2)),
+        equipmentNumber: cellText(cellValue(values, 3)),
+        previousValue: cellText(cellValue(values, 4)),
+        component: cellText(cellValue(values, 5)) === 'ccid' ? 'ccid' : 'serial',
+        status: (['Pendente', 'Em análise', 'Aprovado', 'Reprovado'].includes(cellText(cellValue(values, 6)))
+          ? cellText(cellValue(values, 6))
+          : 'Pendente') as ProductionEquipmentSupportDiagnosis['status'],
+        diagnosis: cellText(cellValue(values, 7)),
+        diagnosedBy: cellText(cellValue(values, 8)),
+        diagnosedOn: dateOnlyText(cellValue(values, 9)),
+        updatedAt: cellText(cellValue(values, 10)),
+      };
+    });
+}
+
+export async function saveProductionEquipmentSupportDiagnosis(
+  diagnosis: ProductionEquipmentSupportDiagnosis,
+): Promise<ProductionEquipmentSupportDiagnosis> {
+  if (!isSharePointWorkbookConfigured) {
+    const diagnoses = readLocalRows<ProductionEquipmentSupportDiagnosis[]>(LOCAL_SUPPORT_KEY, []);
+    const next = [diagnosis, ...diagnoses.filter((item) => item.swapId !== diagnosis.swapId)];
+    writeLocalRows(LOCAL_SUPPORT_KEY, next);
+    return diagnosis;
+  }
+  const rows = await listWorkbookTableRows(separationWorkbookTables.support);
+  const existing = rows.find((row) => cellText(cellValue(row.values[0], 1)) === diagnosis.swapId);
+  const values = [
+    diagnosis.id,
+    diagnosis.swapId,
+    diagnosis.orderNumber,
+    diagnosis.equipmentNumber,
+    diagnosis.previousValue,
+    diagnosis.component,
+    diagnosis.status,
+    diagnosis.diagnosis,
+    diagnosis.diagnosedBy,
+    diagnosis.diagnosedOn,
+    diagnosis.updatedAt,
+  ];
+  if (existing) {
+    await replaceWorkbookTableRow(separationWorkbookTables.support, existing.index, values);
+  } else {
+    await appendWorkbookTableRow(separationWorkbookTables.support, values);
+  }
+  return diagnosis;
 }

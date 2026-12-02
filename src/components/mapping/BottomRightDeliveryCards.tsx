@@ -33,7 +33,7 @@ export const BottomRightDeliveryCards: React.FC<BottomRightDeliveryCardsProps> =
   const [newCardDestino, setNewCardDestino] = useState<string>('');
   const [newCardOrderId, setNewCardOrderId] = useState<string>('');
   const [addError, setAddError] = useState('');
-  const deliveryCards = [
+  const deliveryCards: Array<{ key: string; title: string; isSemPedidoSpecial?: boolean }> = [
     ...equipmentItems.map((item) => ({ key: item.id, title: item.name })),
     { key: 'sem-pedido', title: 'Sem pedido', isSemPedidoSpecial: true },
     { key: 'com-a-producao', title: 'Com a Produção' },

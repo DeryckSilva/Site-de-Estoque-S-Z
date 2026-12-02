@@ -20,6 +20,7 @@ export interface ProductionSeparationRow {
 }
 
 export interface ProductionSeparationSequence {
+  archiveId: string;
   orderNumber: string;
   clientName: string;
   manual?: boolean;
@@ -157,6 +158,7 @@ export function generateProductionSeparationSequence(
   }));
 
   return {
+    archiveId: crypto.randomUUID(),
     orderNumber,
     clientName: cell(orderRow, 9).trim(),
     rows,
@@ -176,6 +178,7 @@ export function generateManualProductionSeparationSequence(
   const sequenceId = crypto.randomUUID();
   const deliveryDate = todayAsBrazilianDate();
   return {
+    archiveId: sequenceId,
     orderNumber: '',
     clientName: '',
     manual: true,

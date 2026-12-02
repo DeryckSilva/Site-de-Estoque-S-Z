@@ -35,8 +35,10 @@ interface ProductionOrdersTabProps {
   onNavigateToMapping?: () => void;
 }
 
+type ProductionSubTab = 'atender' | 'painel' | 'nova' | 'unidades' | 'baixas' | 'historico';
+
 export function ProductionOrdersTab({ onNavigateToMapping }: ProductionOrdersTabProps) {
-  const [subTab, setSubTab] = useState<'atender'>('atender');
+  const [subTab, setSubTab] = useState<ProductionSubTab>('atender');
   const [searchQuery, setSearchQuery] = useState('');
   const [destinedFilter, setDestinedFilter] = useState<'all' | 'destined' | 'pending'>('all');
   const [isBaixaModalOpen, setIsBaixaModalOpen] = useState(false);

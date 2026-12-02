@@ -74,3 +74,19 @@ export interface ProductionEquipmentSwap {
 export type NewProductionEquipmentSwap = Omit<ProductionEquipmentSwap, 'id' | 'clientName'> & {
   clientName?: string;
 };
+
+export type EquipmentSupportStatus = 'Pendente' | 'Em análise' | 'Aprovado' | 'Reprovado';
+
+export interface ProductionEquipmentSupportDiagnosis {
+  id: string;
+  swapId: string;
+  orderNumber: string;
+  equipmentNumber: string;
+  previousValue: string;
+  component: EquipmentSwapComponent;
+  status: EquipmentSupportStatus;
+  diagnosis: string;
+  diagnosedBy: string;
+  diagnosedOn: string;
+  updatedAt: string;
+}

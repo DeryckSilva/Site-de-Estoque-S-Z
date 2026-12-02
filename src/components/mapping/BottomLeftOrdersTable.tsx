@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { OrderItem, EquipmentItem, EquipmentDeliveryEntry } from '../../types/mapping';
+import { BaseOrder } from '../../types/orders';
 import {
   Plus,
   Trash2,

@@ -118,6 +118,23 @@ export const separationWorkbookTables = {
       'swapped_on',
     ],
   },
+  support: {
+    name: 'DiagnosticosSuporteN2',
+    sheetName: 'DiagnosticosSuporteN2',
+    columns: [
+      'id',
+      'swap_id',
+      'order_number',
+      'equipment_number',
+      'previous_value',
+      'component',
+      'status',
+      'diagnosis',
+      'diagnosed_by',
+      'diagnosed_on',
+      'updated_at',
+    ],
+  },
 } satisfies Record<string, TableDefinition>;
 
 async function getApplication(): Promise<PublicClientApplication> {

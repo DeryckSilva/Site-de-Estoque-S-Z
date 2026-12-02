@@ -122,7 +122,7 @@ export async function downloadEquipmentSwapHistoryExcel(
   worksheet.columns = [
     { header: 'Nº do pedido', key: 'orderNumber', width: 20 },
     { header: 'Cliente', key: 'clientName', width: 32 },
-    { header: 'Equipamento', key: 'equipmentType', width: 22 },
+    { header: 'Nº do equipamento', key: 'equipmentType', width: 22 },
     { header: 'Item trocado', key: 'component', width: 16 },
     { header: 'Valor antigo', key: 'previousValue', width: 28 },
     { header: 'Valor novo', key: 'newValue', width: 28 },

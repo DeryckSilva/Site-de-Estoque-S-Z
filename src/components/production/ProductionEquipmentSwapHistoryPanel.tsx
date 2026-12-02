@@ -166,7 +166,7 @@ export function ProductionEquipmentSwapHistoryPanel() {
             <tr>
               <th className="px-3 py-2">Pedido</th>
               <th className="px-3 py-2">Cliente</th>
-              <th className="px-3 py-2">Equipamento</th>
+              <th className="px-3 py-2">Nº do equipamento</th>
               <th className="px-3 py-2">Item</th>
               <th className="px-3 py-2">Valor antigo</th>
               <th className="px-3 py-2">Valor novo</th>
@@ -180,7 +180,7 @@ export function ProductionEquipmentSwapHistoryPanel() {
             ) : filteredSwaps.length ? filteredSwaps.map((swap) => (
               <tr key={swap.id} className="border-t border-slate-200">
                 <td className="px-3 py-2 font-medium text-slate-900">{swap.orderNumber}</td>
-                <td className="px-3 py-2">{swap.clientName || '—'}</td>
+                <td className="px-3 py-2">{clientLookup.get(normalizeOrderNumberForLookup(swap.orderNumber)) || swap.clientName || '—'}</td>
                 <td className="px-3 py-2">{swap.equipmentType || '—'}</td>
                 <td className="px-3 py-2">{swap.component === 'serial' ? 'Serial' : 'Chip / CCID'}</td>
                 <td className="px-3 py-2 font-mono">{swap.previousValue}</td>
