@@ -163,13 +163,14 @@ export function ProductionEquipmentSwapHistoryPanel() {
               <th className="px-3 py-2">Item</th>
               <th className="px-3 py-2">Valor antigo</th>
               <th className="px-3 py-2">Valor novo</th>
+              <th className="px-3 py-2">Motivo da troca</th>
               <th className="px-3 py-2">Responsável</th>
               <th className="px-3 py-2">Data</th>
             </tr>
           </thead>
           <tbody>
             {loading ? (
-              <tr><td colSpan={8} className="px-3 py-8 text-center text-slate-500">Carregando histórico...</td></tr>
+              <tr><td colSpan={9} className="px-3 py-8 text-center text-slate-500">Carregando histórico...</td></tr>
             ) : filteredSwaps.length ? filteredSwaps.map((swap) => (
               <tr key={swap.id} className="border-t border-slate-200">
                 <td className="px-3 py-2 font-medium text-slate-900">{swap.orderNumber}</td>
@@ -178,12 +179,13 @@ export function ProductionEquipmentSwapHistoryPanel() {
                 <td className="px-3 py-2">{swap.component === 'serial' ? 'Serial' : 'Chip / CCID'}</td>
                 <td className="px-3 py-2 font-mono">{swap.previousValue}</td>
                 <td className="px-3 py-2 font-mono">{swap.newValue}</td>
+                <td className="max-w-[280px] whitespace-pre-wrap px-3 py-2">{swap.reason || '—'}</td>
                 <td className="px-3 py-2">{swap.responsible || '—'}</td>
                 <td className="px-3 py-2">{swap.swappedOn.split('-').reverse().join('/')}</td>
               </tr>
             )) : (
               <tr>
-                <td colSpan={8} className="px-3 py-8 text-center text-sm text-slate-500">
+                <td colSpan={9} className="px-3 py-8 text-center text-sm text-slate-500">
                   {swaps.length ? 'Nenhuma troca corresponde aos filtros.' : 'Ainda não há trocas registradas.'}
                 </td>
               </tr>

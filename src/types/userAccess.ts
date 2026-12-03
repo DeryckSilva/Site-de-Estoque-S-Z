@@ -35,6 +35,10 @@ export const USER_ACCESS_GROUPS = [
     views: [{ id: 'suporte_n2', label: 'Suporte N2' }],
   },
   {
+    label: 'Logística',
+    views: [{ id: 'fila_suporte_n2_logistica', label: 'Fila N2 · Logística' }],
+  },
+  {
     label: 'Outras áreas',
     views: [
       { id: 'painel', label: 'Painel' },
@@ -54,8 +58,9 @@ export type ManagedViewId = typeof USER_ACCESS_GROUPS[number]['views'][number]['
 const INVENTORY_VIEWS: ManagedViewId[] = USER_ACCESS_GROUPS[0].views.map(({ id }) => id);
 const PRODUCTION_VIEWS: ManagedViewId[] = USER_ACCESS_GROUPS[1].views.map(({ id }) => id);
 const SUPPORT_VIEWS: ManagedViewId[] = USER_ACCESS_GROUPS[2].views.map(({ id }) => id);
-const OTHER_VIEWS: ManagedViewId[] = USER_ACCESS_GROUPS[3].views.map(({ id }) => id);
-const USER_ADMIN_VIEW: ManagedViewId[] = USER_ACCESS_GROUPS[4].views.map(({ id }) => id);
+const LOGISTICS_SUPPORT_VIEWS: ManagedViewId[] = USER_ACCESS_GROUPS[3].views.map(({ id }) => id);
+const OTHER_VIEWS: ManagedViewId[] = USER_ACCESS_GROUPS[4].views.map(({ id }) => id);
+const USER_ADMIN_VIEW: ManagedViewId[] = USER_ACCESS_GROUPS[5].views.map(({ id }) => id);
 const ALL_NON_ADMIN_VIEWS: ManagedViewId[] = [
   ...INVENTORY_VIEWS,
   ...PRODUCTION_VIEWS,
@@ -65,12 +70,12 @@ const ALL_NON_ADMIN_VIEWS: ManagedViewId[] = [
 
 export const PROFILE_DEFAULT_VIEWS: Record<UserProfile, readonly ManagedViewId[]> = {
   Pendente: [],
-  Admin: [...ALL_NON_ADMIN_VIEWS, ...USER_ADMIN_VIEW],
+  Admin: [...ALL_NON_ADMIN_VIEWS, ...LOGISTICS_SUPPORT_VIEWS, ...USER_ADMIN_VIEW],
   Suporte: SUPPORT_VIEWS,
   Supervisão: ALL_NON_ADMIN_VIEWS,
   Diretoria: ALL_NON_ADMIN_VIEWS,
   Laboratório: [...PRODUCTION_VIEWS, ...SUPPORT_VIEWS],
-  Logística: [...INVENTORY_VIEWS, ...PRODUCTION_VIEWS],
+  Logística: [...INVENTORY_VIEWS, ...PRODUCTION_VIEWS, ...LOGISTICS_SUPPORT_VIEWS],
 };
 
 export interface ManagedUser {

@@ -157,6 +157,7 @@ export const separationWorkbookTables = {
       'new_value',
       'responsible',
       'swapped_on',
+      'reason',
     ],
   },
   support: {
@@ -467,10 +468,44 @@ async function validateTableColumns(table: TableDefinition): Promise<void> {
   }
 }
 
+async function addTrailingTableColumn(
+  table: TableDefinition,
+  existing: GraphTable,
+  index: number,
+): Promise<void> {
+  const rows: GraphTableRow[] = [];
+  let path: string | null = `${getWorkbookPath()}/tables/${encodeURIComponent(existing.name)}/rows?$top=500`;
+  while (path) {
+    const page: GraphCollection<GraphTableRow> = await graphRequest<GraphCollection<GraphTableRow>>(path);
+    rows.push(...(page.value ?? []));
+    path = page['@odata.nextLink'] ?? null;
+  }
+  await graphRequest(
+    `${getWorkbookPath()}/tables/${encodeURIComponent(existing.name)}/columns/add`,
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        index,
+        values: [[table.columns[index]], ...rows.map(() => [''])],
+      }),
+    },
+  );
+}
+
 async function ensureTable(table: TableDefinition): Promise<void> {
   if (initializedTables.has(table.name)) return;
   const existing = (await listTables()).find((item) => item.name === table.name);
   if (existing) {
+    const response = await graphRequest<GraphCollection<GraphTableColumn>>(
+      `${getWorkbookPath()}/tables/${encodeURIComponent(table.name)}/columns?$select=name`,
+    );
+    const actual = (response.value ?? []).map((column) => column.name);
+    const canAppendOneColumn =
+      actual.length === table.columns.length - 1 &&
+      actual.every((name, index) => name === table.columns[index]);
+    if (canAppendOneColumn) {
+      await addTrailingTableColumn(table, existing, actual.length);
+    }
     await validateTableColumns(table);
     initializedTables.add(table.name);
     return;

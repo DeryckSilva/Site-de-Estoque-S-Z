@@ -67,6 +67,7 @@ export interface ProductionEquipmentSwap {
   component: EquipmentSwapComponent;
   previousValue: string;
   newValue: string;
+  reason?: string;
   responsible: string;
   swappedOn: string;
 }

@@ -126,6 +126,7 @@ export async function downloadEquipmentSwapHistoryExcel(
     { header: 'Item trocado', key: 'component', width: 16 },
     { header: 'Valor antigo', key: 'previousValue', width: 28 },
     { header: 'Valor novo', key: 'newValue', width: 28 },
+    { header: 'Motivo da troca', key: 'reason', width: 40 },
     { header: 'Responsável', key: 'responsible', width: 24 },
     { header: 'Data da troca', key: 'swappedOn', width: 16 },
   ];
@@ -138,6 +139,7 @@ export async function downloadEquipmentSwapHistoryExcel(
       component: swap.component === 'serial' ? 'Serial' : 'Chip / CCID',
       previousValue: swap.previousValue,
       newValue: swap.newValue,
+      reason: swap.reason ?? '',
       responsible: swap.responsible,
       swappedOn: swap.swappedOn,
     });

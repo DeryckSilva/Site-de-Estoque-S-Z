@@ -45,6 +45,7 @@ import { PickupSignatureTab } from './components/production/PickupSignatureTab';
 import { PickupSignaturePage } from './components/production/PickupSignaturePage';
 import { PickupKioskTab } from './components/production/PickupKioskTab';
 import { ProductionEquipmentSupportPanel } from './components/production/ProductionEquipmentSupportPanel';
+import { ProductionEquipmentSupportQueuePanel } from './components/production/ProductionEquipmentSupportQueuePanel';
 import { UserAccessControlPanel } from './components/admin/UserAccessControlPanel';
 import { ErrorToast } from './components/notifications/ToastNotifications';
 import { EQUIPMENT_ITEMS } from './data/initialData';
@@ -287,6 +288,10 @@ const NAV_GROUPS = [
   {
     label: 'SUPORTE',
     items: [{ id: 'suporte_n2', label: 'Suporte N2', icon: Wrench }],
+  },
+  {
+    label: 'LOGÍSTICA',
+    items: [{ id: 'fila_suporte_n2_logistica', label: 'Fila N2 · Logística', icon: Wrench }],
   },
   {
     label: 'CONTROLE',
@@ -1157,6 +1162,7 @@ function getInitialView(): string {
   if (view === 'mapa-ao-vivo') return 'mapeamento_ao_vivo';
   if (view === 'separacao-de-pedidos') return 'separacao_producao';
   if (view === 'suporte-n2') return 'suporte_n2';
+  if (view === 'fila-suporte-n2') return 'fila_suporte_n2_logistica';
   if (view === 'controle-usuarios' && isSharePointUserAccessConfigured) return 'controle_usuarios';
   return 'ordens_producao';
 }
@@ -1221,6 +1227,7 @@ export default function App() {
     else if (viewId === 'retirada_interativa') url.searchParams.set('view', 'retirada-interativa');
     else if (viewId === 'separacao_producao') url.searchParams.set('view', 'separacao-de-pedidos');
     else if (viewId === 'suporte_n2') url.searchParams.set('view', 'suporte-n2');
+    else if (viewId === 'fila_suporte_n2_logistica') url.searchParams.set('view', 'fila-suporte-n2');
     else if (viewId === 'controle_usuarios') url.searchParams.set('view', 'controle-usuarios');
     else url.searchParams.delete('view');
     window.history.pushState({}, '', url);
@@ -1361,6 +1368,8 @@ export default function App() {
         return 'Separação de pedidos';
       case 'suporte_n2':
         return 'Suporte N2';
+      case 'fila_suporte_n2_logistica':
+        return 'Fila N2 · Logística';
       case 'controle_usuarios':
         return 'Controle de usuários';
       case 'assinaturas':
@@ -1599,6 +1608,7 @@ export default function App() {
             {currentView === 'pre_saida' && <PreExitTab />}
             {currentView === 'separacao_producao' && <ProductionSeparationTab />}
             {currentView === 'suporte_n2' && <ProductionEquipmentSupportPanel responsibleName={sharePointUsername} />}
+            {currentView === 'fila_suporte_n2_logistica' && <ProductionEquipmentSupportQueuePanel responsibleName={sharePointUsername} />}
             {currentView === 'controle_usuarios' && managedUser?.profile === 'Admin' && (
               <UserAccessControlPanel currentLogin={currentLogin} />
             )}

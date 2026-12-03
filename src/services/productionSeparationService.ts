@@ -988,6 +988,7 @@ function parseEquipmentSwap(value: unknown): ProductionEquipmentSwap {
     component?: unknown;
     previous_value?: unknown;
     new_value?: unknown;
+    reason?: unknown;
     responsible?: unknown;
     swapped_on?: unknown;
   };
@@ -1012,6 +1013,7 @@ function parseEquipmentSwap(value: unknown): ProductionEquipmentSwap {
     component: row.component,
     previousValue: row.previous_value,
     newValue: row.new_value,
+    reason: typeof row.reason === 'string' ? row.reason : '',
     responsible: row.responsible,
     swappedOn: row.swapped_on,
   };
@@ -1029,6 +1031,7 @@ function parseWorkbookSwapRow(row: { values: unknown[][] }): ProductionEquipment
     new_value: cellText(cellValue(values, 6)),
     responsible: cellText(cellValue(values, 7)),
     swapped_on: dateOnlyText(cellValue(values, 8)),
+    reason: cellText(cellValue(values, 9)),
   });
 }
 
@@ -1326,6 +1329,7 @@ export async function createProductionEquipmentSwap(
       component: swap.component,
       previousValue,
       newValue,
+      reason: swap.reason?.trim() ?? '',
       responsible: swap.responsible.trim(),
       swappedOn: swap.swappedOn,
     };
@@ -1359,6 +1363,7 @@ export async function createProductionEquipmentSwap(
     component: swap.component,
     previousValue,
     newValue,
+    reason: swap.reason?.trim() ?? '',
     responsible,
     swappedOn: swap.swappedOn,
   };
@@ -1377,6 +1382,7 @@ export async function createProductionEquipmentSwap(
       normalized.newValue,
       normalized.responsible,
       normalized.swappedOn,
+      normalized.reason ?? '',
     ]);
   }
 

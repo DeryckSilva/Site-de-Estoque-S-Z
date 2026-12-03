@@ -28,6 +28,7 @@ export function ProductionEquipmentSwapPanel() {
   const [component, setComponent] = useState<EquipmentSwapComponent>('serial');
   const [previousValue, setPreviousValue] = useState('');
   const [newValue, setNewValue] = useState('');
+  const [reason, setReason] = useState('');
   const [equipmentLookup, setEquipmentLookup] = useState<{
     orderNumber: string;
     equipmentType: string;
@@ -92,6 +93,7 @@ export function ProductionEquipmentSwapPanel() {
         component,
         previousValue,
         newValue,
+        reason,
         responsible,
         swappedOn,
       });
@@ -100,6 +102,7 @@ export function ProductionEquipmentSwapPanel() {
       setManualEquipmentType('');
       setPreviousValue('');
       setNewValue('');
+      setReason('');
     } catch (error) {
       console.error('Falha ao registrar troca de equipamento:', error);
       setErrorMessage(errorText(error));
@@ -123,6 +126,7 @@ export function ProductionEquipmentSwapPanel() {
           'Item trocado',
           'Valor antigo',
           'Valor novo',
+          'Motivo da troca',
           'Responsável',
           'Data da troca',
         ],
@@ -132,6 +136,7 @@ export function ProductionEquipmentSwapPanel() {
           component === 'serial' ? 'Serial' : 'Chip / CCID',
           previousValue.trim(),
           newValue.trim(),
+          reason.trim(),
           responsible.trim(),
           swappedOn,
         ]],
@@ -208,6 +213,10 @@ export function ProductionEquipmentSwapPanel() {
         <label className="text-sm font-medium text-slate-700">
           Valor novo
           <input required value={newValue} onChange={(event) => setNewValue(event.target.value)} className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 font-mono text-sm font-normal" />
+        </label>
+        <label className="text-sm font-medium text-slate-700 sm:col-span-2">
+          Motivo da troca
+          <textarea rows={2} value={reason} onChange={(event) => setReason(event.target.value)} className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm font-normal" placeholder="Informe por que o serial ou chip/CCID foi trocado." />
         </label>
         <label className="text-sm font-medium text-slate-700">
           Responsável
